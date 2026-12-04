@@ -39,6 +39,8 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt);
 
 // Decodes a function's reachable code and reports its direct call targets (no C), for function discovery.
 std::vector<uint64_t> directCalls(Reader& r, uint64_t entry, const Options& opt);
+// Addresses taken with lea [rip + x] (function pointers handed to callbacks, constructors for array iterators).
+std::vector<uint64_t> codeAddressRefs(Reader& r, uint64_t entry, const Options& opt);
 
 void init();
 }

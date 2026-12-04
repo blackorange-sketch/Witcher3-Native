@@ -5,19 +5,34 @@
 #include "imports64.h"
 #include "rt64.h"
 
-extern const LiftedEntry lifted_table[];
-extern const unsigned long lifted_count;
+namespace rt
+{
+// address tables of the lifted modules (registered by their generated lifted_table.cpp before main)
+struct ModuleTable { std::string name; uint64_t base, size; const LiftedEntry* t; unsigned long n; };
+static std::vector<ModuleTable>& tables() { static std::vector<ModuleTable> v; return v; }
+
+bool liftedModule(const std::string& name) { for (auto& m : tables()) if (m.name == name) return true; return false; }
+
+LiftedFnPtr liftedAt(uint64_t addr)
+{
+	for (auto& m : tables())
+	{
+		if (addr < m.base || addr >= m.base + m.size) continue;
+		const LiftedEntry* e = m.t + m.n;
+		const LiftedEntry* it = std::lower_bound(m.t, e, addr, [](const LiftedEntry& x, uint64_t a) { return x.addr < a; });
+		return it != e && it->addr == addr ? it->fn : nullptr;
+	}
+	return nullptr;
+}
+}
+
+void w3_register_table(const char* module, uint64_t base, uint64_t size, const LiftedEntry* t, unsigned long n)
+{
+	rt::tables().push_back({module, base, size, t, n});
+}
 
 namespace rt
 {
-LiftedFnPtr liftedAt(uint64_t addr)
-{
-	const LiftedEntry* b = lifted_table;
-	const LiftedEntry* e = lifted_table + lifted_count;
-	const LiftedEntry* it = std::lower_bound(b, e, addr, [](const LiftedEntry& x, uint64_t a) { return x.addr < a; });
-	return it != e && it->addr == addr ? it->fn : nullptr;
-}
-
 // A host function was reached through `call`: [rsp] holds the return address. Run it and pop that address,
 // as the `ret` of a real function would.
 static void callImport(CPU* c, imports::Entry* en)

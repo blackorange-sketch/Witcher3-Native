@@ -88,6 +88,9 @@ struct Image
 };
 extern Image image;
 bool loadImage(const std::string& path);
+void initModules(CPU* c);                                // DllMain of the lifted DLLs
+uint64_t moduleBase(const std::string& name);            // lifted DLL by file name, 0 if none
+uint64_t moduleExport(uint64_t base, const std::string& name);
 uint64_t newTlsBlock();                                  // per-thread copy of the static TLS template
 void runTlsCallbacks(CPU* c, uint32_t reason);
 

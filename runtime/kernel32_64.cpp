@@ -125,6 +125,9 @@ IMPORT(KERNEL32, GetVersionExA)
 	if (sz >= 156) { *(uint16_t*)(v + 148) = 1; v[154] = 1; }
 	ret(c, 1);
 }
+IMPORT(KERNEL32, GetVersion) { ret(c, (7601u << 16) | (1u << 8) | 6u); }
+IMPORT(KERNEL32, HeapSetInformation) { ret(c, 1); }
+IMPORT(KERNEL32, SetHandleCount) { ret(c, arg(c, 0)); }
 IMPORT(KERNEL32, VerSetConditionMask) { ret(c, arg(c, 0)); }
 IMPORT(KERNEL32, VerifyVersionInfoW) { ret(c, 1); }
 
@@ -547,6 +550,7 @@ IMPORT(KERNEL32, GetLocaleInfoW)
 IMPORT(KERNEL32, GetStartupInfoW) { uint8_t* s = ptr<uint8_t>(arg(c, 0)); memset(s, 0, 104); *(uint32_t*)s = 104; }
 static std::u16string& cmdLine() { static std::u16string s = u"\"C:\\Witcher3\\bin\\x64\\witcher3.exe\""; return s; }
 IMPORT(KERNEL32, GetCommandLineW) { ret(c, (uint64_t)(uintptr_t)cmdLine().c_str()); }
+IMPORT(KERNEL32, GetCommandLineA) { static std::string s = "\"C:\\Witcher3\\bin\\x64\\witcher3.exe\""; ret(c, (uint64_t)(uintptr_t)s.c_str()); }
 IMPORT(KERNEL32, GetEnvironmentStringsW)
 {
 	static std::u16string env = std::u16string(u"USERNAME=Geralt") + u'\0' + u"USERPROFILE=C:\\Users\\Geralt" + u'\0' + u"TEMP=C:\\Temp" + u'\0' +
@@ -582,6 +586,7 @@ static uint64_t moduleHandle(const std::string& name)
 {
 	std::string n = lowerName(name);
 	if (n == "witcher3.exe") return image.base;
+	if (uint64_t b = moduleBase(n)) return b;
 	if (absentDll(n)) return 0;
 	std::lock_guard<std::mutex> l(modMu);
 	for (auto& [h, m] : modules) if (m == n) return h;
@@ -612,6 +617,15 @@ IMPORT(KERNEL32, FreeLibrary) { ret(c, 1); }
 IMPORT(KERNEL32, GetProcAddress)
 {
 	uint64_t h = arg(c, 0), np = arg(c, 1);
+	if (h != image.base && h < 0x7ff800000000ull)
+	{
+		// a lifted DLL: its own export table
+		std::string nm = np < 0x10000 ? "#" + std::to_string(np) : std::string(ptr<const char>(np));
+		uint64_t a = moduleExport(h, nm);
+		if (!a) setLastError(127);
+		ret(c, a);
+		return;
+	}
 	std::string dll;
 	{
 		std::lock_guard<std::mutex> l(modMu);
@@ -631,6 +645,12 @@ IMPORT(KERNEL32, GetModuleFileNameW)
 	uint32_t cap = (uint32_t)arg(c, 2);
 	if (cap <= p.size()) { putW(arg(c, 1), cap, p.substr(0, cap ? cap - 1 : 0)); setLastError(122); ret(c, cap); return; }
 	ret(c, putW(arg(c, 1), cap, p));
+}
+IMPORT(KERNEL32, GetModuleFileNameA)
+{
+	uint64_t h = arg(c, 0);
+	std::string p = (h == 0 || h == image.base) ? "C:\\Witcher3\\bin\\x64\\witcher3.exe" : h == moduleBase("physx3common_x64.dll") ? "C:\\Witcher3\\bin\\x64\\PhysX3Common_x64.dll" : "C:\\Windows\\System32\\unknown.dll";
+	ret(c, putA(arg(c, 1), (uint32_t)arg(c, 2), p));
 }
 IMPORT(KERNEL32, GetSystemDirectoryW) { ret(c, putW(arg(c, 0), (uint32_t)arg(c, 1), u"C:\\Windows\\System32")); }
 IMPORT(KERNEL32, RtlPcToFileHeader)

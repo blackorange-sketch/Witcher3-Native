@@ -2,16 +2,67 @@
 // what the TLS and the PEB need.
 #include <sys/mman.h>
 
+#include <map>
+
 #include "imports64.h"
 #include "rt64.h"
 
 namespace rt
 {
 Image image;
+bool liftedModule(const std::string& name);   // dispatch64.cpp
+
+// lifted DLLs loaded next to the exe (PhysX3Common_x64.dll)
+struct Module { std::string name; uint64_t base = 0, size = 0, entry = 0; std::map<std::string, uint64_t> exports; std::map<uint32_t, uint64_t> ordinals; };
+static std::vector<Module>& modules() { static std::vector<Module> v; return v; }
+static std::string lowerName(std::string s) { for (auto& ch : s) ch = (char)tolower((unsigned char)ch); return s; }
+uint64_t moduleBase(const std::string& name)
+{
+	std::string n = lowerName(name);
+	for (auto& m : modules()) if (m.name == n) return m.base;
+	return 0;
+}
+uint64_t moduleExport(uint64_t base, const std::string& name)
+{
+	for (auto& m : modules())
+		if (m.base == base)
+		{
+			if (!name.empty() && name[0] == '#') { auto it = m.ordinals.find((uint32_t)atoi(name.c_str() + 1)); return it == m.ordinals.end() ? 0 : it->second; }
+			auto it = m.exports.find(name);
+			return it == m.exports.end() ? 0 : it->second;
+		}
+	return 0;
+}
+static bool loadPe(const std::string& path, bool main, Module* mod);
+static std::string exeDir() { size_t k = config.exePath.find_last_of('/'); return k == std::string::npos ? "." : config.exePath.substr(0, k); }
+static uint64_t loadDll(const std::string& dll)
+{
+	std::string n = lowerName(dll);
+	if (uint64_t b = moduleBase(n)) return b;
+	Module m;
+	m.name = n;
+	// the file name in the game folder may differ in case
+	std::string path = hostPath(winGameDir() + "\\" + dll);
+	if (!loadPe(path, false, &m)) fatal("cannot load the lifted DLL %s (%s)", dll.c_str(), path.c_str());
+	modules().push_back(m);
+	return m.base;
+}
+void initModules(CPU* c)
+{
+	for (auto& m : modules())
+	{
+		if (!m.entry) continue;
+		log("DllMain of %s", m.name.c_str());
+		uint64_t ok = guestCall(c, m.entry, {m.base, 1, 0});   // DLL_PROCESS_ATTACH
+		if (!(uint32_t)ok) log("DllMain of %s returned FALSE", m.name.c_str());
+	}
+}
 
 template <class T> static T rd(const std::vector<uint8_t>& f, size_t o) { T v; memcpy(&v, &f[o], sizeof v); return v; }
 
-bool loadImage(const std::string& path)
+bool loadImage(const std::string& path) { return loadPe(path, true, nullptr); }
+
+static bool loadPe(const std::string& path, bool main, Module* mod)
 {
 	FILE* fp = fopen(path.c_str(), "rb");
 	if (!fp) { log("cannot open %s", path.c_str()); return false; }
@@ -26,8 +77,8 @@ bool loadImage(const std::string& path)
 	size_t oh = pe + 24;
 	uint64_t prefBase = rd<uint64_t>(f, oh + 24);
 	uint32_t sizeOfImage = rd<uint32_t>(f, oh + 56), sizeOfHeaders = rd<uint32_t>(f, oh + 60);
-	image.entry = rd<uint32_t>(f, oh + 16);
-	image.stackReserve = (uint32_t)rd<uint64_t>(f, oh + 72);
+	uint32_t entryRva = rd<uint32_t>(f, oh + 16);
+	if (main) image.stackReserve = (uint32_t)rd<uint64_t>(f, oh + 72);
 	auto dir = [&](int i, uint32_t& rva, uint32_t& size) { rva = rd<uint32_t>(f, oh + 112 + 8 * i); size = rd<uint32_t>(f, oh + 112 + 8 * i + 4); };
 
 	void* m = mmap((void*)(uintptr_t)prefBase, sizeOfImage, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
@@ -36,9 +87,8 @@ bool loadImage(const std::string& path)
 		// the generated code has the image's addresses built in: it only runs at the preferred base
 		fatal("image base %llx is not free", (unsigned long long)prefBase);
 	}
-	image.base = prefBase;
-	image.size = sizeOfImage;
-	image.entry += prefBase;
+	if (main) { image.base = prefBase; image.size = sizeOfImage; image.entry = prefBase + entryRva; }
+	else { mod->base = prefBase; mod->size = sizeOfImage; mod->entry = entryRva ? prefBase + entryRva : 0; }
 	memcpy(m, f.data(), std::min<size_t>(sizeOfHeaders, f.size()));
 	for (int i = 0; i < nsec; i++)
 	{
@@ -56,19 +106,48 @@ bool loadImage(const std::string& path)
 		uint32_t oft = guest::load<uint32_t>(d), nameRva = guest::load<uint32_t>(d + 12), ft = guest::load<uint32_t>(d + 16);
 		if (!nameRva && !ft) break;
 		std::string dll = (const char*)(uintptr_t)(prefBase + nameRva);
+		uint64_t dllBase = liftedModule(lowerName(dll)) ? loadDll(dll) : 0;
 		for (uint64_t k = 0;; k++)
 		{
 			uint64_t e = guest::load<uint64_t>(prefBase + (oft ? oft : ft) + 8 * k);
 			if (!e) break;
 			std::string name = (e >> 63) ? "#" + std::to_string(e & 0xffff) : std::string((const char*)(uintptr_t)(prefBase + (uint32_t)e + 2));
+			nImp++;
+			if (dllBase)
+			{
+				uint64_t a = moduleExport(dllBase, name);
+				if (!a) { log("%s: no export %s", dll.c_str(), name.c_str()); nMissing++; }
+				guest::store<uint64_t>(prefBase + ft + 8 * k, a);
+				continue;
+			}
 			uint64_t stub = imports::bind(dll, name);
 			guest::store<uint64_t>(prefBase + ft + 8 * k, stub);
-			nImp++;
 			if (!imports::lookup(stub)->fn) nMissing++;
 		}
 	}
 	log("image %s at %llx: %zu imports, %zu not implemented yet", path.c_str(), (unsigned long long)prefBase, nImp, nMissing);
 
+	// exports of a DLL
+	if (!main)
+	{
+		uint32_t erva, esize;
+		dir(0, erva, esize);
+		if (erva)
+		{
+			uint64_t ed = prefBase + erva;
+			uint32_t ordBase = guest::load<uint32_t>(ed + 16), nf = guest::load<uint32_t>(ed + 20), nn = guest::load<uint32_t>(ed + 24);
+			uint32_t aof = guest::load<uint32_t>(ed + 28), aon = guest::load<uint32_t>(ed + 32), aoo = guest::load<uint32_t>(ed + 36);
+			for (uint32_t k = 0; k < nf; k++) { uint32_t r = guest::load<uint32_t>(prefBase + aof + 4 * k); if (r) mod->ordinals[ordBase + k] = prefBase + r; }
+			for (uint32_t k = 0; k < nn; k++)
+			{
+				std::string nm = (const char*)(uintptr_t)(prefBase + guest::load<uint32_t>(prefBase + aon + 4 * k));
+				uint16_t o = guest::load<uint16_t>(prefBase + aoo + 2 * k);
+				mod->exports[nm] = prefBase + guest::load<uint32_t>(prefBase + aof + 4 * o);
+			}
+		}
+		log("module %s at %llx: %zu exports", mod->name.c_str(), (unsigned long long)prefBase, mod->exports.size());
+		return true;
+	}
 	// TLS directory: template [start, end) + zero fill, index variable, callbacks
 	uint32_t trva, tsize;
 	dir(9, trva, tsize);

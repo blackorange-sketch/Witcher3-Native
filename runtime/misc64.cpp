@@ -139,3 +139,7 @@ IMPORT(USER32, EnumDisplayDevicesW)
 	guest::store<uint32_t>(d + 324, 0x5);   // attached to desktop, primary
 	ret(c, 1);
 }
+
+// ---- graphics: not there yet (DXVK comes next); the game is told DirectX 11 is unavailable
+IMPORT(DXGI, CreateDXGIFactory) { log("CreateDXGIFactory: no DXGI yet"); if (arg(c, 1)) guest::store<uint64_t>(arg(c, 1), 0); ret(c, 0x887a0004u); }
+IMPORT(D3D11, D3D11CreateDevice) { log("D3D11CreateDevice: no Direct3D 11 yet"); if (arg(c, 7)) guest::store<uint64_t>(arg(c, 7), 0); if (arg(c, 9)) guest::store<uint64_t>(arg(c, 9), 0); ret(c, 0x887a0004u); }

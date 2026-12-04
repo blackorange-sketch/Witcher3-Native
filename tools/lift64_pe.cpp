@@ -75,6 +75,10 @@ int main(int argc, char** argv)
 	PE pe;
 	if (!pe.load(argv[1])) return 1;
 	const char* emitDir = nullptr; const char* report = nullptr;
+	// module name for the runtime's table registry: the file name in lower case
+	std::string module = argv[1];
+	if (size_t k = module.find_last_of("/\\"); k != std::string::npos) module = module.substr(k + 1);
+	for (auto& ch : module) ch = (char)tolower((unsigned char)ch);
 	int perFile = 400, threads = (int)std::max(1u, std::thread::hardware_concurrency());
 	for (int i = 2; i < argc; i++)
 	{
@@ -127,7 +131,7 @@ int main(int argc, char** argv)
 	// direct call targets, to a fixpoint
 	lift64::Options dopt;
 	dopt.funcEntries = &funcs;
-	size_t nCall = 0;
+	size_t nCall = 0, nLea = 0;
 	{
 		std::vector<uint64_t> todo(funcs.begin(), funcs.end());
 		std::set<uint64_t> done;
@@ -139,11 +143,14 @@ int main(int argc, char** argv)
 				if (!done.insert(f).second) continue;
 				for (uint64_t t : lift64::directCalls(pe, f, dopt))
 					if (pe.isCode(t) && !funcs.count(t)) { funcs.insert(t); next.push_back(t); nCall++; }
+				// code addresses taken in code, outside every .pdata body (leaf functions handed over as pointers)
+				for (uint64_t t : lift64::codeAddressRefs(pe, f, dopt))
+					if (!insideRange(t) && !funcs.count(t)) { funcs.insert(t); next.push_back(t); nLea++; }
 			}
 			todo.swap(next);
 		}
 	}
-	fprintf(stderr, "functions: %zu (.pdata %zu, data pointers %zu, call targets %zu)\n", funcs.size(), nPdata, nPtr, nCall);
+	fprintf(stderr, "functions: %zu (.pdata %zu, data pointers %zu, call targets %zu, code addresses %zu)\n", funcs.size(), nPdata, nPtr, nCall, nLea);
 
 	// ---- lift
 	std::vector<uint64_t> list(funcs.begin(), funcs.end());
@@ -220,10 +227,14 @@ int main(int argc, char** argv)
 			nfiles++;
 		}
 		(void)perFile;
+		// the address table registers itself with the runtime (several modules: the exe and its lifted DLLs)
 		FILE* t = fopen((d + "/lifted_table.cpp").c_str(), "w");
-		fprintf(t, "#include \"lifted_decl.h\"\nextern const LiftedEntry lifted_table[] = {\n");
+		fprintf(t, "#include \"lifted_decl.h\"\nstatic const LiftedEntry table[] = {\n");
 		for (uint64_t a : list) fprintf(t, "\t{0x%llxull, f_%llx},\n", (unsigned long long)a, (unsigned long long)a);
-		fprintf(t, "\t{0, nullptr}\n};\nextern const unsigned long lifted_count = %zu;\n", list.size());
+		fprintf(t, "\t{0, nullptr}\n};\n");
+		fprintf(t, "void w3_register_table(const char* module, uint64_t base, uint64_t size, const LiftedEntry* t, unsigned long n);\n");
+		fprintf(t, "static const bool registered = (w3_register_table(\"%s\", 0x%llxull, 0x%llxull, table, %zu), true);\n", module.c_str(),
+			(unsigned long long)pe.base, (unsigned long long)pe.sizeOfImage, list.size());
 		fclose(t);
 		fprintf(stderr, "emitted %d files\n", nfiles);
 	}

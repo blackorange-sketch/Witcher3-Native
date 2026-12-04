@@ -160,6 +160,9 @@ T("pextrw pinsrw", LD + "pextrw eax, xmm0, 3\npinsrw xmm1, ebx, 5\npinsrw xmm9, 
 T("psrldq pslldq", LD + "psrldq xmm0, 3\npslldq xmm1, 7" + ST)
 for op in ["psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad"]:
     T(f"{op} imm", LD + f"{op} xmm0, 5\n{op} xmm1, 13" + ST)
+for imm in [0x0c, 0x0d, 0x00, 0x01, 0x04, 0x08, 0x18, 0x38, 0x4c, 0x44]:
+    T(f"pcmpistri {imm:#x}", "mov rsi, 0x20001000\nmovdqu xmm0, [rsi]\nmovdqu xmm1, [rsi+0x10]\npcmpistri xmm0, xmm1, " + str(imm), 0xc5 & ~0x04 & ~0x10, 1)
+    T(f"pcmpistri strings {imm:#x}", "mov rax, 0x0000006f6c6c6568\nmovq xmm0, rax\nmov rax, 0x6c6c656820796568\nmov rdx, 0x000000006f6c6c6f\nmovq xmm1, rax\nmovq xmm2, rdx\npunpcklqdq xmm1, xmm2\npcmpistri xmm0, xmm1, " + str(imm), 0xc1, 1)
 T("ldmxcsr stmxcsr", "mov dword [0x20000100], 0x1f80\nldmxcsr [0x20000100]\nstmxcsr [0x20000104]")
 
 # ---- Win64 calls between lifted functions (ABI mode): the callee keeps rbx/rbp/rsi/rdi/r12-r15 and clobbers the volatile
@@ -203,7 +206,7 @@ inc, lib = f"{CAP}/include", f"{CAP}/b/libcapstone.a"
 run("g++", "-O1", "-std=c++17", "-I", inc, f"{HERE}/lift_tests64.cpp", f"{HERE}/../tools/lift64.cpp", lib, "-o", f"{OUT}/lift_tests")
 lr = subprocess.run([f"{OUT}/lift_tests", f"{OUT}/snips.bin", f"{OUT}/tests_gen.inc", f"{OUT}/names.txt"], capture_output=True, text=True)
 print(lr.stderr, end="")
-run("g++", "-O1", "-std=c++17", "-w", "-no-pie", "-I", OUT, "-I", f"{HERE}/../runtime", f"{HERE}/harness64.cpp", f"{HERE}/native64.S", "-latomic", "-o", f"{OUT}/harness")
+run("g++", "-O1", "-std=c++17", "-w", "-no-pie", "-I", OUT, "-I", f"{HERE}/../runtime", f"{HERE}/harness64.cpp", f"{HERE}/native64.S", f"{HERE}/../runtime/sse42.cpp", "-latomic", "-o", f"{OUT}/harness")
 h = subprocess.run([f"{OUT}/harness", f"{OUT}/snips.bin"], capture_output=True, text=True)
 print(h.stdout[-20000:], h.stderr, end="")
 print(f"tests {len(tests)}")

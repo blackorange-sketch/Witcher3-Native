@@ -44,7 +44,6 @@ using LiftedFn = void (*)(CPU*);
 // Indirect call/jump target resolution: lifted functions and import stubs.
 void call_target(CPU* c, uint64_t guestAddr);
 struct LiftedEntry { uint64_t addr; LiftedFn fn; };
-extern const LiftedEntry lifted_table[];
 // per call site inline cache: the last target address and its function
 struct ICache { std::atomic<uint64_t> addr{0}; std::atomic<LiftedFn> fn{nullptr}; };
 void call_target_ic(CPU* c, uint64_t guestAddr, ICache* ic);

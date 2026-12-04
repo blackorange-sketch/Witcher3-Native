@@ -1177,6 +1177,16 @@ struct Gen
 		case X86_INS_MOVMSKPD:
 			e.line(e.wr(op(0), "(uint32_t)((" + X(op(1)) + ".q[0] >> 63) | ((" + X(op(1)) + ".q[1] >> 63) << 1))"));
 			break;
+		case X86_INS_PCMPISTRI:
+		{
+			// SSE4.2 string compare (the CRT's strstr/strncmp paths): an out-of-line runtime helper, declared here so
+			// the generated code needs no new header
+			e.line("uint32_t w3_pcmpistri(const X128*, const X128*, unsigned, uint8_t*);");
+			e.line("{ X128 b = " + src128(op(1)) + "; uint8_t fl[4]; rcx = w3_pcmpistri(&" + X(op(0)) + fmt(", &b, %uu, fl);", (unsigned)op(2).imm & 0xff));
+			e.flag(CF, "fl[0]"); e.flag(ZF, "fl[1]"); e.flag(SF, "fl[2]"); e.flag(OF, "fl[3]"); e.flag(AF, "0"); e.flag(PF, "0");
+			e.line("}");
+			break;
+		}
 		case X86_INS_LDMXCSR: e.line("c->mxcsr = G32(" + e.ea(op(0)) + ");"); break;
 		case X86_INS_STMXCSR: e.line("S32(" + e.ea(op(0)) + ", c->mxcsr);"); break;
 
@@ -1523,6 +1533,20 @@ std::vector<uint64_t> directCalls(Reader& r, uint64_t entry, const Options& opt)
 	std::vector<uint64_t> out;
 	for (auto& [va, i] : code)
 		if (i.id == X86_INS_CALL && i.x.op_count == 1 && i.x.operands[0].type == X86_OP_IMM) out.push_back((uint64_t)i.x.operands[0].imm);
+	return out;
+}
+
+std::vector<uint64_t> codeAddressRefs(Reader& r, uint64_t entry, const Options& opt)
+{
+	std::map<uint64_t, Ins> code;
+	decodeFn(r, entry, opt, code, nullptr);
+	std::vector<uint64_t> out;
+	for (auto& [va, i] : code)
+		if (i.id == X86_INS_LEA && i.x.op_count == 2 && i.x.operands[1].type == X86_OP_MEM && i.x.operands[1].mem.base == X86_REG_RIP)
+		{
+			uint64_t t = i.next + (uint64_t)i.x.operands[1].mem.disp;
+			if (r.isCode(t) && !code.count(t)) out.push_back(t);
+		}
 	return out;
 }
 
