@@ -37,7 +37,14 @@ struct Ins
 	unsigned liveOut = 0;
 	unsigned tailNeed = 0;       // flags a tail-call target reads before writing (handed over through CPU)
 	bool tableJump = false;      // indirect jump whose cases were recovered
+	uint16_t ru = 0, rk = 0;     // general registers read (a partial write counts as a read) / fully written
+	uint16_t liveAfter = 0xffff; // calls: general registers read afterwards before being written
 };
+
+constexpr uint16_t ALLR = 0xffff;
+constexpr uint16_t RSPB = 1u << 4;
+// rax rcx rdx r8 r9 r10 r11
+constexpr uint16_t VOLATILE = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 8) | (1u << 9) | (1u << 10) | (1u << 11);
 
 std::string fmt(const char* f, ...)
 {
@@ -83,6 +90,50 @@ bool regInfo(unsigned r, RegInfo& o)
 	case X86_REG_BH: o = {3, 1, true}; return true;
 	}
 	return false;
+}
+
+// ---- general registers an instruction reads / writes (for the liveness at calls) ------------------
+void regAccess(const cs_insn* insn, Ins& in)
+{
+	cs_regs rr, ww;
+	uint8_t nr = 0, nw = 0;
+	if (cs_regs_access(cs, insn, rr, &nr, ww, &nw) != CS_ERR_OK) { in.ru = ALLR; in.rk = 0; return; }
+	auto addR = [&](unsigned r) { RegInfo ri; if (regInfo(r, ri)) in.ru |= (uint16_t)(1u << ri.idx); };
+	auto addW = [&](unsigned r) {
+		RegInfo ri;
+		if (!regInfo(r, ri)) return;
+		if (ri.size >= 4) in.rk |= (uint16_t)(1u << ri.idx);
+		else in.ru |= (uint16_t)(1u << ri.idx);   // 8/16-bit writes keep the rest of the register
+	};
+	for (int i = 0; i < nr; i++) addR(rr[i]);
+	for (int i = 0; i < nw; i++) addW(ww[i]);
+	const cs_x86& x = insn->detail->x86;
+	for (int i = 0; i < x.op_count; i++)
+	{
+		const cs_x86_op& o = x.operands[i];
+		if (o.type == X86_OP_REG) { if ((o.access & CS_AC_READ) || !o.access) addR(o.reg); if (o.access & CS_AC_WRITE) addW(o.reg); }
+		else if (o.type == X86_OP_MEM) { addR(o.mem.base); addR(o.mem.index); }
+	}
+	// conditional writes keep the old value on one path
+	bool cmov = x.op_count && insn->mnemonic[0] == 'c' && !strncmp(insn->mnemonic, "cmov", 4);
+	if (cmov || insn->id == X86_INS_CMPXCHG || insn->id == X86_INS_BSF || insn->id == X86_INS_BSR || insn->id == X86_INS_CMPXCHG16B) in.ru |= in.rk;
+	// implicit operands Capstone may not list
+	switch (insn->id)
+	{
+	case X86_INS_CPUID: in.ru |= 0x3; in.rk |= 0xf; break;
+	case X86_INS_RDTSC: in.rk |= 0x5; break;
+	case X86_INS_XGETBV: in.ru |= 0x2; in.rk |= 0x5; break;
+	case X86_INS_LAHF: case X86_INS_SAHF: in.ru |= 0x1; break;
+	case X86_INS_LEAVE: in.ru |= (1u << 5) | RSPB; in.rk |= (1u << 5) | RSPB; break;
+	default: break;
+	}
+	// "xor eax, eax" and friends do not depend on the register
+	if ((insn->id == X86_INS_XOR || insn->id == X86_INS_SUB) && x.op_count == 2 && x.operands[0].type == X86_OP_REG && x.operands[1].type == X86_OP_REG &&
+		x.operands[0].reg == x.operands[1].reg)
+	{
+		RegInfo ri;
+		if (regInfo(x.operands[0].reg, ri) && ri.size >= 4) in.ru &= (uint16_t)~(1u << ri.idx);
+	}
 }
 
 // ---- flag read/write tables ----------------------------------------------------------------
@@ -332,6 +383,18 @@ struct Gen
 	uint64_t entry;
 	std::map<uint64_t, Ins>* code;
 	std::vector<std::string> unsup;
+	bool abi = true;
+
+	// the hand-over at calls: SAVE all / LOAD all, or under the ABI the volatile registers and rsp out and back only
+	// the volatile registers read after the call
+	std::string saveCall() const { return abi ? "SAVEV();" : "SAVE();"; }
+	std::string loadCall(const Ins& in) const
+	{
+		if (!abi) return "LOAD();";
+		std::string o = "rsp = c->r[4];";
+		for (int k = 0; k < 16; k++) if ((VOLATILE & in.liveAfter) >> k & 1) o += fmt(" %s = c->r[%d];", regName[k], k);
+		return o;
+	}
 
 	bool isLocal(uint64_t t) { return code->count(t) && !(t != entry && funcs && funcs->count(t)); }
 
@@ -1183,17 +1246,17 @@ struct Gen
 			if (t.type == X86_OP_IMM)
 			{
 				uint64_t target = (uint64_t)t.imm;
-				if (funcs && !funcs->count(target)) e.line(push + " SAVE(); call_target(c, " + hex(target) + "); LOAD();");
-				else e.line(push + " SAVE(); " + fn(target) + "(c); LOAD();");
+				if (funcs && !funcs->count(target)) e.line(push + " " + saveCall() + " call_target(c, " + hex(target) + "); " + loadCall(in));
+				else e.line(push + " " + saveCall() + " " + fn(target) + "(c); " + loadCall(in));
 			}
 			else
-				e.line("{ uint64_t t = " + e.rd(t, nullptr, 8) + "; " + push + " SAVE(); ICALL(t); LOAD(); }");
+				e.line("{ uint64_t t = " + e.rd(t, nullptr, 8) + "; " + push + " " + saveCall() + " ICALL(t); " + loadCall(in) + " }");
 			break;
 		}
 		case X86_INS_RET:
 		{
 			uint64_t pop = x.op_count ? (uint64_t)op(0).imm : 0;
-			e.line("rsp += " + std::to_string(8 + pop) + "; SAVE(); return;");
+			e.line("rsp += " + std::to_string(8 + pop) + "; " + saveCall() + " return;");
 			break;
 		}
 		case X86_INS_INT3: case X86_INS_UD2: case X86_INS_HLT:
@@ -1367,6 +1430,7 @@ static void decodeFn(Reader& r, uint64_t entry, const Options& opt, std::map<uin
 				else in.tailNeed = entryFlagNeed(t);
 			}
 			flagRW(in);
+			regAccess(insn, in);
 			code[pc] = in;
 			run.push_back(in);
 			if (in.terminal) break;
@@ -1414,12 +1478,52 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 		}
 	}
 
+	// ---- general-register liveness (ABI mode): which volatile registers a call has to take back
+	if (opt.abi)
+	{
+		auto isEntryOther = [&](uint64_t t) { return t != entry && opt.funcEntries && opt.funcEntries->count(t); };
+		std::map<uint64_t, uint16_t> live;   // live-in per instruction
+		auto liveAt = [&](uint64_t va) -> uint16_t { auto it = live.find(va); return it == live.end() ? 0 : it->second; };
+		for (bool changed = true; changed;)
+		{
+			changed = false;
+			for (auto it = code.rbegin(); it != code.rend(); ++it)
+			{
+				Ins& i = it->second;
+				uint16_t out = 0;
+				if (!i.terminal) out |= code.count(i.next) ? liveAt(i.next) : ALLR;
+				for (uint64_t s2 : i.succ) out |= code.count(s2) && !isEntryOther(s2) ? liveAt(s2) : ALLR;
+				uint16_t use = i.ru, kill = i.rk;
+				const cs_x86& x = i.x;
+				bool jcc = isJcc(i.id) || isLoopy(i.id);
+				if (i.id == 0 || isTrap(i.id)) { use = 0; kill = 0; out = 0; }
+				// a callee may read rcx rdx r8 r9 (arguments) and rax (__chkstk takes the frame size there)
+				else if (i.id == X86_INS_CALL) { i.liveAfter = out; use |= (uint16_t)((VOLATILE & ~((1u << 10) | (1u << 11))) | RSPB); kill = VOLATILE; }
+				else if (i.id == X86_INS_RET) { use = VOLATILE | RSPB; kill = 0; out = 0; }
+				else if (i.id == X86_INS_JMP)
+				{
+					bool local = x.op_count == 1 && x.operands[0].type == X86_OP_IMM && code.count((uint64_t)x.operands[0].imm) && !isEntryOther((uint64_t)x.operands[0].imm);
+					if (!local) { use = ALLR; kill = 0; }   // tail call or dispatch: everything handed over
+				}
+				else if (jcc && x.op_count == 1 && x.operands[0].type == X86_OP_IMM)
+				{
+					uint64_t t = (uint64_t)x.operands[0].imm;
+					if (!code.count(t) || isEntryOther(t)) out = ALLR;
+				}
+				uint16_t v = (uint16_t)(use | (out & ~kill));
+				auto f = live.find(it->first);
+				if (f == live.end() || f->second != v) { live[it->first] = v; changed = true; }
+			}
+		}
+	}
+
 	std::set<uint64_t> labels;
 	for (auto& [va, i] : code) for (uint64_t s : i.succ) labels.insert(s);
 	for (auto& [va, i] : code)
 		if (i.id == X86_INS_CALL && i.x.op_count == 1 && i.x.operands[0].type == X86_OP_IMM) res.calls.push_back((uint64_t)i.x.operands[0].imm);
 
 	Gen g{opt.funcEntries, entry, &code, {}};
+	g.abi = opt.abi;
 	std::string body;
 	if (!code.empty() && code.begin()->first != entry)
 	{

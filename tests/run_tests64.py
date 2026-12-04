@@ -162,6 +162,16 @@ for op in ["psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad
     T(f"{op} imm", LD + f"{op} xmm0, 5\n{op} xmm1, 13" + ST)
 T("ldmxcsr stmxcsr", "mov dword [0x20000100], 0x1f80\nldmxcsr [0x20000100]\nstmxcsr [0x20000104]")
 
+# ---- Win64 calls between lifted functions (ABI mode): the callee keeps rbx/rbp/rsi/rdi/r12-r15 and clobbers the volatile
+# registers; the caller only reads rax and the nonvolatile ones after the call (volatile ones are zeroed before the end, as
+# their values after a call are undefined)
+CALLEE = len(tests)
+T("abi:callee", "push rbx\npush r12\nmov rbx, rcx\nlea r12, [rdx+r8*2]\nmov rax, rbx\nadd rax, r12\nsub rax, r9\nmov rcx, -1\nmov rdx, 7\nmov r8, 3\nmov r9, 5\nmov r10, 11\nmov r11, 13\npop r12\npop rbx")
+ZV = "\nxor ecx, ecx\nxor edx, edx\nxor r8d, r8d\nxor r9d, r9d\nxor r10d, r10d\nxor r11d, r11d"
+T("abi:call direct", f"push rbx\npush rsi\nsub rsp, 40\nmov rbx, rax\nmov rsi, rdi\ncall t{CALLEE}\nadd rax, rbx\nxor rax, rsi\nmov [0x20000100], rax\nadd rsp, 40\npop rsi\npop rbx" + ZV)
+T("abi:call twice", f"push r13\nsub rsp, 32\nmov r13, rcx\ncall t{CALLEE}\nmov rcx, rax\nmov rdx, r13\ncall t{CALLEE}\nadd rax, r13\nadd rsp, 32\npop r13" + ZV)
+T("abi:call in loop", f"push rbx\npush rdi\nsub rsp, 40\nmov ebx, 4\nxor edi, edi\n.l: mov rcx, rbx\nmov rdx, rdi\nxor r8d, r8d\nxor r9d, r9d\ncall t{CALLEE}\nadd rdi, rax\ndec ebx\njnz .l\nmov rax, rdi\nadd rsp, 40\npop rdi\npop rbx" + ZV)
+
 SUFFIX = """
 push rax
 seto al

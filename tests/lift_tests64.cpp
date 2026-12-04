@@ -42,6 +42,8 @@ int main(int argc, char** argv)
 	for (int i = 0; i < count; i++) fprintf(out, "void f_%llx(CPU*);\n", 0x10000000ull + i * 512);
 	for (int i = 0; i < count; i++)
 	{
+		// "abi:" snippets follow the Win64 convention and are lifted in ABI mode; the rest change any register
+		opt.abi = i < (int)names.size() && names[i].compare(0, 4, "abi:") == 0;
 		auto r = lift64::liftFunction(f, 0x10000000 + i * 512ull, opt);
 		fputs(r.code.c_str(), out);
 		for (auto& u : r.unsupported) { fprintf(stderr, "test %d (%s): unsupported %s\n", i, i < (int)names.size() ? names[i].c_str() : "?", u.c_str()); bad++; }

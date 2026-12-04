@@ -8,6 +8,8 @@
 	c->r[8] = r8; c->r[9] = r9; c->r[10] = r10; c->r[11] = r11; c->r[12] = r12; c->r[13] = r13; c->r[14] = r14; c->r[15] = r15; c->df = df; } while (0)
 #define LOAD() do { rax = c->r[0]; rcx = c->r[1]; rdx = c->r[2]; rbx = c->r[3]; rsp = c->r[4]; rbp = c->r[5]; rsi = c->r[6]; rdi = c->r[7]; \
 	r8 = c->r[8]; r9 = c->r[9]; r10 = c->r[10]; r11 = c->r[11]; r12 = c->r[12]; r13 = c->r[13]; r14 = c->r[14]; r15 = c->r[15]; df = (uint8_t)c->df; } while (0)
+// Win64 ABI hand-over (calls and returns): the volatile registers and rsp; callees keep the others themselves
+#define SAVEV() do { c->r[0] = rax; c->r[1] = rcx; c->r[2] = rdx; c->r[4] = rsp; c->r[8] = r8; c->r[9] = r9; c->r[10] = r10; c->r[11] = r11; c->df = df; } while (0)
 #define SAVEFL() do { c->t_cf = cf; c->t_pf = pf; c->t_af = af; c->t_zf = zf; c->t_sf = sf; c->t_of = of; } while (0)
 #define LOADFL() do { cf = c->t_cf; pf = c->t_pf; af = c->t_af; zf = c->t_zf; sf = c->t_sf; of = c->t_of; } while (0)
 

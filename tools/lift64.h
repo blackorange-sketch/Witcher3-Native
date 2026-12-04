@@ -28,6 +28,10 @@ struct Options
 {
 	const std::set<uint64_t>* funcEntries = nullptr;   // known function starts: jumps to them are tail calls
 	bool emit = true;                                  // false: only decode and count (coverage runs)
+	// Win64 calling convention: callees keep rbx rbp rsi rdi r12-r15, so calls hand over only the volatile registers
+	// (rax rcx rdx r8-r11) and rsp, take back only the volatile ones read afterwards, and ret writes back only those.
+	// Off: every call and return hands over all 16 registers (the differential tests, whose snippets ignore the ABI).
+	bool abi = true;
 };
 
 Result liftFunction(Reader& r, uint64_t entry, const Options& opt);
