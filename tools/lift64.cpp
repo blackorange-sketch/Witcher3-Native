@@ -1363,7 +1363,15 @@ TableInfo findTable(Reader& r, const std::vector<Ins>& run, unsigned jmpReg)
 		for (int k = 0; k < bound; k++) { uint8_t v; if (!r.read(base + byteRva + k, &v, 1)) return ti; count = std::max(count, v + 1); }
 	}
 	else count = bound > 0 && bound <= 4096 ? bound : 0;
-	if (!count) return ti;
+	bool unbounded = false;
+	if (!count)
+	{
+		// the bound check is in another block (memcpy: "cmp r8, 0x10; jbe small" far above): with a proven image base,
+		// take entries while they are code close to the jump
+		if (!baseOk) return ti;
+		count = 256;
+		unbounded = true;
+	}
 	// the base register loaded further up (outside this run): accept the table when every case lands in code near
 	// the jump, as the cases of a switch do
 	const uint64_t jmpVa = run.back().va;
@@ -1372,11 +1380,58 @@ TableInfo findTable(Reader& r, const std::vector<Ins>& run, unsigned jmpReg)
 		uint32_t rva;
 		if (!r.read(base + tableRva + 4ull * k, (uint8_t*)&rva, 4)) return ti;
 		uint64_t t = base + rva;
+		if (unbounded && (!r.isCode(t) || t + 0x10000 < jmpVa || t > jmpVa + 0x10000)) break;
 		if (!r.isCode(t)) return ti;
 		if (!baseOk && (t + 0x100000 < jmpVa || t > jmpVa + 0x100000)) return ti;
 		ti.targets.push_back(t);
 	}
-	ti.found = true;
+	ti.found = !ti.targets.empty();
+	return ti;
+}
+
+// Tables of absolute 64-bit case addresses (MSVC's memcpy/memset small-size dispatch):
+//   lea rB, [rip + table]   ...   jmp qword ptr [rB + rI*8]
+TableInfo findTableMem(Reader& r, const std::vector<Ins>& run, const cs_x86_op& o)
+{
+	TableInfo ti;
+	RegInfo b, ix;
+	if (o.mem.scale != 8 || !regInfo(o.mem.base, b) || !regInfo(o.mem.index, ix)) return ti;
+	int n = (int)run.size();
+	uint64_t table = 0;
+	int bound = -1;
+	uint32_t want = 1u << ix.idx;
+	for (int k = n - 1; k >= 0 && k >= n - 40; k--)
+	{
+		const Ins& i = run[k];
+		const cs_x86& x = i.x;
+		if (!table && i.id == X86_INS_LEA && x.operands[0].type == X86_OP_REG && x.operands[1].mem.base == X86_REG_RIP && x.operands[1].mem.index == X86_REG_INVALID)
+		{
+			RegInfo a;
+			if (regInfo(x.operands[0].reg, a) && a.idx == b.idx) table = i.next + (uint64_t)x.operands[1].mem.disp + (uint64_t)o.mem.disp;
+		}
+		if ((i.id == X86_INS_MOVSXD || i.id == X86_INS_MOV || i.id == X86_INS_MOVZX) && x.op_count == 2 && x.operands[0].type == X86_OP_REG && x.operands[1].type == X86_OP_REG)
+		{
+			RegInfo a, c2;
+			if (regInfo(x.operands[0].reg, a) && regInfo(x.operands[1].reg, c2) && (want >> a.idx & 1)) want |= 1u << c2.idx;
+		}
+		if (bound < 0 && i.id == X86_INS_CMP && x.operands[0].type == X86_OP_REG && x.operands[1].type == X86_OP_IMM)
+		{
+			RegInfo a;
+			if (regInfo(x.operands[0].reg, a) && (want >> a.idx & 1) && k + 1 < n && (run[k + 1].id == X86_INS_JA || run[k + 1].id == X86_INS_JAE))
+				bound = (int)x.operands[1].imm + (run[k + 1].id == X86_INS_JA ? 1 : 0);
+		}
+	}
+	if (!table) return ti;
+	const uint64_t jmpVa = run.empty() ? 0 : run.back().va;
+	int count = bound > 0 && bound <= 4096 ? bound : 256;   // without a bound: as long as entries are code near the jump
+	for (int k = 0; k < count; k++)
+	{
+		uint64_t t;
+		if (!r.read(table + 8ull * k, (uint8_t*)&t, 8)) break;
+		if (!r.isCode(t) || t + 0x10000 < jmpVa || t > jmpVa + 0x10000) { if (bound > 0) return TableInfo{}; break; }
+		ti.targets.push_back(t);
+	}
+	ti.found = !ti.targets.empty();
 	return ti;
 }
 
@@ -1426,6 +1481,16 @@ static void decodeFn(Reader& r, uint64_t entry, const Options& opt, std::map<uin
 				else if (o.type == X86_OP_REG)
 				{
 					TableInfo ti = findTable(r, run, o.reg);
+					if (ti.found)
+					{
+						in.tableJump = true;
+						for (uint64_t t : ti.targets) { if (isEntryOther(t)) continue; in.succ.push_back(t); work.push_back(t); }
+					}
+					else { if (unresolved) (*unresolved)++; if (unresAt) unresAt->push_back(pc); }
+				}
+				else if (o.type == X86_OP_MEM && o.mem.index != X86_REG_INVALID && o.mem.base != X86_REG_RIP)
+				{
+					TableInfo ti = findTableMem(r, run, o);
 					if (ti.found)
 					{
 						in.tableJump = true;

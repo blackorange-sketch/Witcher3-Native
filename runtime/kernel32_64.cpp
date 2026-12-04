@@ -386,6 +386,11 @@ IMPORT(KERNEL32, TlsFree) { std::lock_guard<std::mutex> l(tlsMu); tlsUsed &= ~(1
 IMPORT(KERNEL32, TlsGetValue) { setLastError(0); ret(c, guest::load<uint64_t>(thisThread().teb + 0x1480 + 8 * (arg(c, 0) & 63))); }
 IMPORT(KERNEL32, TlsSetValue) { guest::store<uint64_t>(thisThread().teb + 0x1480 + 8 * (arg(c, 0) & 63), arg(c, 1)); ret(c, 1); }
 IMPORT(KERNEL32, FlsAlloc) { ret(c, tlsAlloc()); }
+IMPORT(KERNEL32, FlsFree) { std::lock_guard<std::mutex> l(tlsMu); tlsUsed &= ~(1ull << (arg(c, 0) & 63)); ret(c, 1); }
+IMPORT(KERNEL32, FlsGetValue) { ret(c, guest::load<uint64_t>(thisThread().teb + 0x1480 + 8 * (arg(c, 0) & 63))); }
+IMPORT(KERNEL32, InitializeCriticalSectionEx) { memset(ptr<void>(arg(c, 0)), 0, 40); hostObj<CsObj>(arg(c, 0)); ret(c, 1); }
+IMPORT(KERNEL32, GetCurrentProcessorNumber) { ret(c, (uint32_t)std::max(0, sched_getcpu())); }
+IMPORT(KERNEL32, FlushProcessWriteBuffers) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 IMPORT(KERNEL32, FlsSetValue) { guest::store<uint64_t>(thisThread().teb + 0x1480 + 8 * (arg(c, 0) & 63), arg(c, 1)); ret(c, 1); }
 
 // ---------------------------------------------------------------------------------------------------------------
