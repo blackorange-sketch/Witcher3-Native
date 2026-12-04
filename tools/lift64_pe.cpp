@@ -186,6 +186,7 @@ int main(int argc, char** argv)
 	{
 		FILE* rf = fopen(report, "w");
 		for (auto& r : results) for (auto& u : r.unsupported) fprintf(rf, "%s\n", u.c_str());
+		for (auto& r : results) for (uint64_t a : r.unresolvedAt) fprintf(rf, "%llx unresolved indirect jmp\n", (unsigned long long)a);
 		fclose(rf);
 	}
 
@@ -193,20 +194,32 @@ int main(int argc, char** argv)
 	{
 		// lifted_NNNN.cpp files of perFile functions each, plus the address table and declarations
 		std::string d = emitDir;
-		FILE* decl = fopen((d + "/lifted_decl.h").c_str(), "w");
-		fprintf(decl, "#pragma once\n#include \"lifted64.h\"\n");
-		for (uint64_t a : list) fprintf(decl, "void f_%llx(CPU*);\n", (unsigned long long)a);
-		fclose(decl);
+		{
+			std::string decl = "#pragma once\n#include \"lifted64.h\"\n", old;
+			char b[64];
+			for (uint64_t a : list) { snprintf(b, sizeof b, "void f_%llx(CPU*);\n", (unsigned long long)a); decl += b; }
+			std::string path = d + "/lifted_decl.h";
+			if (FILE* in = fopen(path.c_str(), "rb")) { fseek(in, 0, SEEK_END); old.resize(ftell(in)); fseek(in, 0, SEEK_SET); if (fread(&old[0], 1, old.size(), in) != old.size()) old.clear(); fclose(in); }
+			if (old != decl) { FILE* o = fopen(path.c_str(), "wb"); fwrite(decl.data(), 1, decl.size(), o); fclose(o); }
+		}
+		// files by address (64 KB of code each): adding or dropping a function changes only its own file, so the
+		// objects of the others stay valid between lifter runs
+		std::map<uint32_t, std::vector<size_t>> byFile;
+		for (size_t i = 0; i < list.size(); i++) byFile[(uint32_t)((list[i] - pe.base) >> 16)].push_back(i);
 		int nfiles = 0;
-		for (size_t i = 0; i < list.size(); i += perFile, nfiles++)
+		for (auto& [k, idx] : byFile)
 		{
 			char name[64];
-			snprintf(name, sizeof name, "/lifted_%04d.cpp", nfiles);
-			FILE* o = fopen((d + name).c_str(), "w");
-			fprintf(o, "#include \"lifted_decl.h\"\n");
-			for (size_t k = i; k < std::min(list.size(), i + perFile); k++) fputs(results[k].code.c_str(), o);
-			fclose(o);
+			snprintf(name, sizeof name, "/lifted_%04x.cpp", k);
+			std::string body = "#include \"lifted_decl.h\"\n";
+			for (size_t i : idx) body += results[i].code;
+			// rewrite only when changed (keeps the file time, so make-style builds skip it)
+			std::string path = d + name, old;
+			if (FILE* in = fopen(path.c_str(), "rb")) { fseek(in, 0, SEEK_END); old.resize(ftell(in)); fseek(in, 0, SEEK_SET); if (fread(&old[0], 1, old.size(), in) != old.size()) old.clear(); fclose(in); }
+			if (old != body) { FILE* o = fopen(path.c_str(), "wb"); fwrite(body.data(), 1, body.size(), o); fclose(o); }
+			nfiles++;
 		}
+		(void)perFile;
 		FILE* t = fopen((d + "/lifted_table.cpp").c_str(), "w");
 		fprintf(t, "#include \"lifted_decl.h\"\nextern const LiftedEntry lifted_table[] = {\n");
 		for (uint64_t a : list) fprintf(t, "\t{0x%llxull, f_%llx},\n", (unsigned long long)a, (unsigned long long)a);

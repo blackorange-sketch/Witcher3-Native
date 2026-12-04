@@ -1318,11 +1318,13 @@ TableInfo findTable(Reader& r, const std::vector<Ins>& run, unsigned jmpReg)
 		}
 	}
 	if (loadAt < 0) return ti;
-	// base register really holds the image base
+	// base register really holds the image base; the bound comes from "cmp idx, n; ja", where the compared register
+	// may be a copy of the index (cmp edx, 0x13; ja ...; movsxd rax, edx)
 	bool baseOk = false;
 	int bound = -1;
 	int byteIdxReg = -1; uint64_t byteRva = 0;
-	for (int k = loadAt - 1; k >= 0 && k >= loadAt - 24; k--)
+	uint32_t want = 1u << idxReg;   // registers holding the (final) index
+	for (int k = loadAt - 1; k >= 0 && k >= loadAt - 32; k--)
 	{
 		const Ins& i = run[k];
 		const cs_x86& x = i.x;
@@ -1335,20 +1337,25 @@ TableInfo findTable(Reader& r, const std::vector<Ins>& run, unsigned jmpReg)
 		{
 			RegInfo a, mb, mi;
 			const auto& m = x.operands[1].mem;
-			if (regInfo(x.operands[0].reg, a) && a.idx == idxReg && regInfo(m.base, mb) && mb.idx == baseReg && regInfo(m.index, mi) && m.scale == 1)
+			if (regInfo(x.operands[0].reg, a) && (want >> a.idx & 1) && regInfo(m.base, mb) && mb.idx == baseReg && regInfo(m.index, mi) && m.scale == 1)
 			{
-				byteIdxReg = mi.idx; byteRva = (uint64_t)m.disp;
+				byteIdxReg = mi.idx; byteRva = (uint64_t)m.disp; want = 1u << mi.idx;
+				continue;
 			}
 		}
+		if ((i.id == X86_INS_MOVSXD || i.id == X86_INS_MOV || i.id == X86_INS_MOVZX) && x.op_count == 2 && x.operands[0].type == X86_OP_REG && x.operands[1].type == X86_OP_REG)
+		{
+			RegInfo a, b;
+			if (regInfo(x.operands[0].reg, a) && regInfo(x.operands[1].reg, b) && (want >> a.idx & 1)) want |= 1u << b.idx;
+		}
+		if (i.id == X86_INS_CDQE && (want & 1)) want |= 1;
 		if (bound < 0 && i.id == X86_INS_CMP && x.operands[0].type == X86_OP_REG && x.operands[1].type == X86_OP_IMM)
 		{
 			RegInfo a;
-			int want = byteIdxReg >= 0 ? byteIdxReg : idxReg;
-			if (regInfo(x.operands[0].reg, a) && a.idx == want && k + 1 < n && (run[k + 1].id == X86_INS_JA || run[k + 1].id == X86_INS_JAE))
+			if (regInfo(x.operands[0].reg, a) && (want >> a.idx & 1) && k + 1 < n && (run[k + 1].id == X86_INS_JA || run[k + 1].id == X86_INS_JAE))
 				bound = (int)x.operands[1].imm + (run[k + 1].id == X86_INS_JA ? 1 : 0);
 		}
 	}
-	if (!baseOk) return ti;
 	int count = 0;
 	if (byteIdxReg >= 0)
 	{
@@ -1357,12 +1364,16 @@ TableInfo findTable(Reader& r, const std::vector<Ins>& run, unsigned jmpReg)
 	}
 	else count = bound > 0 && bound <= 4096 ? bound : 0;
 	if (!count) return ti;
+	// the base register loaded further up (outside this run): accept the table when every case lands in code near
+	// the jump, as the cases of a switch do
+	const uint64_t jmpVa = run.back().va;
 	for (int k = 0; k < count; k++)
 	{
 		uint32_t rva;
 		if (!r.read(base + tableRva + 4ull * k, (uint8_t*)&rva, 4)) return ti;
 		uint64_t t = base + rva;
 		if (!r.isCode(t)) return ti;
+		if (!baseOk && (t + 0x100000 < jmpVa || t > jmpVa + 0x100000)) return ti;
 		ti.targets.push_back(t);
 	}
 	ti.found = true;
@@ -1377,7 +1388,7 @@ void init()
 	cs_option(cs, CS_OPT_DETAIL, CS_OPT_ON);
 }
 
-static void decodeFn(Reader& r, uint64_t entry, const Options& opt, std::map<uint64_t, Ins>& code, size_t* unresolved)
+static void decodeFn(Reader& r, uint64_t entry, const Options& opt, std::map<uint64_t, Ins>& code, size_t* unresolved, std::vector<uint64_t>* unresAt = nullptr)
 {
 	gReader = &r;
 	std::vector<uint64_t> work{entry};
@@ -1420,7 +1431,7 @@ static void decodeFn(Reader& r, uint64_t entry, const Options& opt, std::map<uin
 						in.tableJump = true;
 						for (uint64_t t : ti.targets) { if (isEntryOther(t)) continue; in.succ.push_back(t); work.push_back(t); }
 					}
-					else if (unresolved) (*unresolved)++;
+					else { if (unresolved) (*unresolved)++; if (unresAt) unresAt->push_back(pc); }
 				}
 			}
 			if (jcc && in.x.op_count == 1 && in.x.operands[0].type == X86_OP_IMM)
@@ -1454,7 +1465,7 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 {
 	Result res;
 	std::map<uint64_t, Ins> code;
-	decodeFn(r, entry, opt, code, &res.unresolvedJumps);
+	decodeFn(r, entry, opt, code, &res.unresolvedJumps, &res.unresolvedAt);
 
 	// ---- flag liveness (backward dataflow over instructions)
 	auto liveIn = [&](uint64_t va) -> unsigned {

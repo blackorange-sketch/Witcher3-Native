@@ -22,6 +22,7 @@ struct Result
 	std::vector<std::string> unsupported;   // "va mnemonic operands", one per unlifted instruction
 	std::vector<uint64_t> calls;            // direct call targets (function discovery)
 	size_t unresolvedJumps = 0;             // indirect jumps without a recovered table
+	std::vector<uint64_t> unresolvedAt;     // their addresses
 };
 
 struct Options
