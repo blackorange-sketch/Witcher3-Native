@@ -1,0 +1,198 @@
+// Logging, strings, paths, handles, threads and TEBs.
+#include <dirent.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <map>
+#include <mutex>
+
+#include "rt64.h"
+
+namespace rt
+{
+Config config;
+
+static std::mutex logMu;
+void log(const char* fmt, ...)
+{
+	char buf[4096];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof buf, fmt, ap);
+	va_end(ap);
+	std::lock_guard<std::mutex> l(logMu);
+	fprintf(stderr, "[w3 %u] %s\n", thisThread().tid, buf);
+}
+
+void fatal(const char* fmt, ...)
+{
+	char buf[4096];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof buf, fmt, ap);
+	va_end(ap);
+	fprintf(stderr, "[w3] FATAL: %s\n", buf);
+	fflush(stderr);
+	_exit(70);
+}
+
+// ---- strings
+size_t wlen(const char16_t* s) { size_t n = 0; if (s) while (s[n]) n++; return n; }
+
+std::string narrowN(const char16_t* s, size_t n)
+{
+	std::string o;
+	o.reserve(n);
+	for (size_t i = 0; i < n; i++)
+	{
+		uint32_t cp = s[i];
+		if (cp >= 0xd800 && cp < 0xdc00 && i + 1 < n && s[i + 1] >= 0xdc00 && s[i + 1] < 0xe000) { cp = 0x10000 + ((cp - 0xd800) << 10) + (s[i + 1] - 0xdc00); i++; }
+		if (cp < 0x80) o += (char)cp;
+		else if (cp < 0x800) { o += (char)(0xc0 | cp >> 6); o += (char)(0x80 | (cp & 0x3f)); }
+		else if (cp < 0x10000) { o += (char)(0xe0 | cp >> 12); o += (char)(0x80 | ((cp >> 6) & 0x3f)); o += (char)(0x80 | (cp & 0x3f)); }
+		else { o += (char)(0xf0 | cp >> 18); o += (char)(0x80 | ((cp >> 12) & 0x3f)); o += (char)(0x80 | ((cp >> 6) & 0x3f)); o += (char)(0x80 | (cp & 0x3f)); }
+	}
+	return o;
+}
+std::string narrow(const char16_t* s) { return s ? narrowN(s, wlen(s)) : std::string(); }
+
+std::u16string widen(const std::string& s)
+{
+	std::u16string o;
+	for (size_t i = 0; i < s.size();)
+	{
+		unsigned char ch = (unsigned char)s[i];
+		uint32_t cp; int n;
+		if (ch < 0x80) { cp = ch; n = 1; }
+		else if ((ch >> 5) == 6) { cp = ch & 0x1f; n = 2; }
+		else if ((ch >> 4) == 14) { cp = ch & 0x0f; n = 3; }
+		else { cp = ch & 0x07; n = 4; }
+		for (int k = 1; k < n && i + k < s.size(); k++) cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3f);
+		i += n;
+		if (cp >= 0x10000) { cp -= 0x10000; o += (char16_t)(0xd800 + (cp >> 10)); o += (char16_t)(0xdc00 + (cp & 0x3ff)); }
+		else o += (char16_t)cp;
+	}
+	return o;
+}
+
+uint32_t putW(uint64_t dst, uint32_t cap, const std::u16string& s)
+{
+	if (!dst || cap <= s.size()) return (uint32_t)s.size() + 1;
+	memcpy((void*)(uintptr_t)dst, s.data(), s.size() * 2);
+	((char16_t*)(uintptr_t)dst)[s.size()] = 0;
+	return (uint32_t)s.size();
+}
+uint32_t putA(uint64_t dst, uint32_t cap, const std::string& s)
+{
+	if (!dst || cap <= s.size()) return (uint32_t)s.size() + 1;
+	memcpy((void*)(uintptr_t)dst, s.data(), s.size());
+	((char*)(uintptr_t)dst)[s.size()] = 0;
+	return (uint32_t)s.size();
+}
+
+// ---- paths
+std::string winGameDir() { return "C:\\Witcher3\\bin\\x64"; }
+
+static std::string lower(std::string s) { for (auto& ch : s) ch = (char)tolower((unsigned char)ch); return s; }
+
+// one path component looked up case-insensitively in a host directory
+static std::string matchEntry(const std::string& dir, const std::string& name)
+{
+	struct stat st;
+	if (stat((dir + "/" + name).c_str(), &st) == 0) return name;
+	std::string ln = lower(name);
+	if (DIR* d = opendir(dir.c_str()))
+	{
+		while (dirent* e = readdir(d)) if (lower(e->d_name) == ln) { std::string r = e->d_name; closedir(d); return r; }
+		closedir(d);
+	}
+	return name;
+}
+
+std::string hostPath(const std::string& winPath)
+{
+	std::string p = winPath;
+	for (auto& ch : p) if (ch == '\\') ch = '/';
+	if (p.compare(0, 4, "//?/") == 0) p = p.substr(4);
+	std::string lp = lower(p);
+	std::string root, rest;
+	if (lp.compare(0, 11, "c:/witcher3") == 0 && (lp.size() == 11 || lp[11] == '/')) { root = config.gameRoot; rest = p.substr(11); }
+	else if (lp.size() >= 2 && lp[1] == ':') { root = config.dataRoot + "/drive_" + lp.substr(0, 1); rest = p.size() > 3 ? p.substr(3) : ""; }
+	else
+	{
+		// relative to the current directory: the game folder's bin/x64
+		root = config.gameRoot + "/bin/x64";
+		rest = p;
+	}
+	std::string out = root;
+	size_t i = 0;
+	while (i <= rest.size())
+	{
+		size_t j = rest.find('/', i);
+		if (j == std::string::npos) j = rest.size();
+		std::string comp = rest.substr(i, j - i);
+		if (comp == "..") { size_t k = out.rfind('/'); if (k != std::string::npos && k > 0) out = out.substr(0, k); }
+		else if (!comp.empty() && comp != ".") out += "/" + matchEntry(out, comp);
+		i = j + 1;
+	}
+	return out;
+}
+
+// ---- handles
+static std::mutex hMu;
+static std::map<uint64_t, Object*> handles;
+static uint64_t nextHandle = 0x100;
+uint64_t newHandle(Object* o) { std::lock_guard<std::mutex> l(hMu); uint64_t h = nextHandle; nextHandle += 4; handles[h] = o; return h; }
+Object* getHandle(uint64_t h, Kind k)
+{
+	std::lock_guard<std::mutex> l(hMu);
+	auto it = handles.find(h);
+	if (it == handles.end() || (k != KNone && it->second->kind != k)) return nullptr;
+	return it->second;
+}
+bool closeHandle(uint64_t h)
+{
+	std::lock_guard<std::mutex> l(hMu);
+	auto it = handles.find(h);
+	if (it == handles.end()) return false;
+	handles.erase(it);   // objects are kept alive (threads may still wait on them)
+	return true;
+}
+
+// ---- threads
+static thread_local ThreadCtx tctx;
+ThreadCtx& thisThread() { return tctx; }
+static std::atomic<uint32_t> tidCounter{0x1000};
+uint32_t newTid() { return tidCounter += 4; }
+
+void setLastError(uint32_t e) { if (tctx.teb) guest::store<uint32_t>(tctx.teb + 0x68, e); }
+uint32_t getLastError() { return tctx.teb ? guest::load<uint32_t>(tctx.teb + 0x68) : 0; }
+
+uint64_t newStack(size_t size, uint64_t& low)
+{
+	void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+	if (p == MAP_FAILED) fatal("guest stack of %zu bytes", size);
+	low = (uint64_t)(uintptr_t)p;
+	return low + size;
+}
+
+// TEB (x64): NtTib.StackBase +8, StackLimit +0x10, Self +0x30, ClientId +0x40/+0x48, ThreadLocalStoragePointer +0x58,
+// PEB +0x60, LastErrorValue +0x68, TlsSlots +0x1480, TlsExpansionSlots +0x1780
+uint64_t makeTeb(uint64_t stackLow, uint64_t stackHigh, uint32_t tid)
+{
+	void* p = mmap(nullptr, 0x2000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	uint64_t t = (uint64_t)(uintptr_t)p;
+	guest::store<uint64_t>(t + 0x08, stackHigh);
+	guest::store<uint64_t>(t + 0x10, stackLow);
+	guest::store<uint64_t>(t + 0x30, t);
+	guest::store<uint64_t>(t + 0x40, (uint64_t)getpid());
+	guest::store<uint64_t>(t + 0x48, tid);
+	guest::store<uint64_t>(t + 0x60, image.peb);
+	// static TLS: slot array with the block of the image (index 0)
+	void* arr = calloc(64, 8);
+	((uint64_t*)arr)[0] = newTlsBlock();
+	guest::store<uint64_t>(t + 0x58, (uint64_t)(uintptr_t)arr);
+	return t;
+}
+}

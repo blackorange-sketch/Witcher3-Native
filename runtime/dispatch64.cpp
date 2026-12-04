@@ -1,0 +1,99 @@
+// Indirect calls of lifted code: lifted functions by address, import stubs, and calls from the host into guest code.
+#include <algorithm>
+#include <csignal>
+
+#include "imports64.h"
+#include "rt64.h"
+
+extern const LiftedEntry lifted_table[];
+extern const unsigned long lifted_count;
+
+namespace rt
+{
+LiftedFnPtr liftedAt(uint64_t addr)
+{
+	const LiftedEntry* b = lifted_table;
+	const LiftedEntry* e = lifted_table + lifted_count;
+	const LiftedEntry* it = std::lower_bound(b, e, addr, [](const LiftedEntry& x, uint64_t a) { return x.addr < a; });
+	return it != e && it->addr == addr ? it->fn : nullptr;
+}
+
+// A host function was reached through `call`: [rsp] holds the return address. Run it and pop that address,
+// as the `ret` of a real function would.
+static void callImport(CPU* c, imports::Entry* en)
+{
+	en->calls++;
+	imports::Entry* prev = imports::current;
+	imports::current = en;
+	if (config.traceImports) log("[imp] %s!%s(%llx, %llx, %llx, %llx)", en->dll.c_str(), en->name.c_str(),
+		(unsigned long long)c->r[RCX], (unsigned long long)c->r[RDX], (unsigned long long)c->r[R8], (unsigned long long)c->r[R9]);
+	if (en->fn) en->fn(c);
+	else
+	{
+		if (en->calls <= 3) log("MISSING import %s!%s(%llx, %llx, %llx, %llx) -> 0", en->dll.c_str(), en->name.c_str(),
+			(unsigned long long)c->r[RCX], (unsigned long long)c->r[RDX], (unsigned long long)c->r[R8], (unsigned long long)c->r[R9]);
+		c->r[RAX] = 0;
+	}
+	imports::current = prev;
+	c->r[RSP] += 8;
+}
+}
+
+void call_target(CPU* c, uint64_t a)
+{
+	if (auto f = rt::liftedAt(a)) { f(c); return; }
+	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }
+	rt::fatal("call to %llx: neither a lifted function nor an import (return address %llx)", (unsigned long long)a, (unsigned long long)guest::load<uint64_t>(c->r[RSP]));
+}
+
+void call_target_ic(CPU* c, uint64_t a, ICache* ic)
+{
+	if (auto f = rt::liftedAt(a))
+	{
+		ic->addr.store(a, std::memory_order_relaxed);
+		ic->fn.store(f, std::memory_order_release);
+		f(c);
+		return;
+	}
+	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }
+	rt::fatal("indirect call to %llx: neither a lifted function nor an import (return address %llx)", (unsigned long long)a, (unsigned long long)guest::load<uint64_t>(c->r[RSP]));
+}
+
+void unsupported(CPU* c, uint64_t va, const char* what)
+{
+	rt::fatal("unsupported instruction at %llx: %s (rsp %llx)", (unsigned long long)va, what, (unsigned long long)c->r[RSP]);
+}
+
+namespace rt
+{
+// Calls guest function fn with Win64 arguments on the current guest stack (below rsp), as a call from the host.
+// The guest registers are restored afterwards (only rax carries the result).
+uint64_t guestCall(CPU* c, uint64_t fn, std::initializer_list<uint64_t> args)
+{
+	uint64_t saved[16];
+	memcpy(saved, c->r, sizeof saved);
+	X128 savedX[16];
+	memcpy(savedX, c->xmm, sizeof savedX);
+	size_t n = args.size();
+	uint64_t sp = (c->r[RSP] - 256) & ~15ull;          // leave the caller's red zone alone; 16-byte aligned
+	size_t slots = std::max<size_t>(4, n);
+	sp -= 8 * slots + (slots & 1 ? 8 : 0);               // arguments area (shadow space for the first four)
+	size_t i = 0;
+	for (uint64_t v : args)
+	{
+		if (i < 4) { static const int regs[4] = {RCX, RDX, R8, R9}; c->r[regs[i]] = v; c->xmm[i].q[0] = v; }
+		guest::store<uint64_t>(sp + 8 * i, v);
+		i++;
+	}
+	sp -= 8;
+	guest::store<uint64_t>(sp, 0);                        // return address: lifted code returns through C
+	c->r[RSP] = sp;
+	call_target(c, fn);
+	uint64_t r = c->r[RAX];
+	X128 x0 = c->xmm[0];
+	memcpy(c->r, saved, sizeof saved);
+	memcpy(c->xmm, savedX, sizeof savedX);
+	c->xmm[0] = x0;                                       // float results come back in xmm0
+	return r;
+}
+}

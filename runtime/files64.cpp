@@ -1,0 +1,409 @@
+// Files, directories and file mappings. Guest paths (C:\Witcher3\...) are mapped to host paths by rt::hostPath.
+#include <dirent.h>
+#include <fcntl.h>
+#include <fnmatch.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
+
+#include <mutex>
+
+#include "imports64.h"
+#include "rt64.h"
+
+using namespace rt;
+
+namespace
+{
+struct File : Object
+{
+	int fd = -1;
+	std::string path;
+	bool console = false;
+	File() : Object(KFile) {}
+};
+struct Find : Object
+{
+	std::string dir, pattern;
+	std::vector<std::string> names;
+	size_t next = 0;
+	Find() : Object(KFind) {}
+};
+struct Mapping : Object
+{
+	int fd = -1;
+	uint64_t size = 0;
+	Mapping() : Object(KMapping) {}
+};
+
+uint64_t toFileTime(time_t t, long ns = 0) { return ((uint64_t)t + 11644473600ull) * 10000000ull + ns / 100; }
+std::string lower(std::string s) { for (auto& ch : s) ch = (char)tolower((unsigned char)ch); return s; }
+
+// std handles: STD_INPUT -10, OUTPUT -11, ERROR -12
+uint64_t stdHandle(int which)
+{
+	static uint64_t h[3] = {};
+	static std::once_flag once;
+	std::call_once(once, [] {
+		for (int i = 0; i < 3; i++) { auto* f = new File(); f->fd = i; f->console = true; h[i] = newHandle(f); }
+	});
+	return h[which];
+}
+
+uint32_t attrsOf(const struct stat& st) { return S_ISDIR(st.st_mode) ? 0x10 : 0x80; }
+
+void mkdirs(const std::string& p)
+{
+	for (size_t i = 1; i <= p.size(); i++)
+		if (i == p.size() || p[i] == '/') mkdir(p.substr(0, i).c_str(), 0755);
+}
+
+void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp)
+{
+	std::string hp = hostPath(win);
+	int flags = (access & 0x40000000) ? ((access & 0x80000000) ? O_RDWR : O_WRONLY) : O_RDONLY;   // GENERIC_WRITE / READ
+	switch (disp)
+	{
+	case 1: flags |= O_CREAT | O_EXCL; break;    // CREATE_NEW
+	case 2: flags |= O_CREAT | O_TRUNC; break;   // CREATE_ALWAYS
+	case 3: break;                               // OPEN_EXISTING
+	case 4: flags |= O_CREAT; break;             // OPEN_ALWAYS
+	case 5: flags |= O_TRUNC; break;             // TRUNCATE_EXISTING
+	}
+	if (flags & O_CREAT) { size_t k = hp.rfind('/'); if (k != std::string::npos) mkdirs(hp.substr(0, k)); }
+	struct stat st;
+	bool existed = stat(hp.c_str(), &st) == 0;
+	if (existed && S_ISDIR(st.st_mode))
+	{
+		// directory handles (FILE_FLAG_BACKUP_SEMANTICS): a read-only descriptor of the directory
+		int fd = open(hp.c_str(), O_RDONLY | O_DIRECTORY);
+		auto* f = new File(); f->fd = fd; f->path = hp;
+		ret(c, newHandle(f));
+		return;
+	}
+	int fd = open(hp.c_str(), flags | O_CLOEXEC, 0644);
+	if (fd < 0)
+	{
+		setLastError(errno == ENOENT ? (disp == 3 || disp == 5 ? 2 : 3) : errno == EEXIST ? 80 : 5);
+		log("CreateFile %s (%s): failed", win.c_str(), hp.c_str());
+		ret(c, ~0ull);
+		return;
+	}
+	auto* f = new File(); f->fd = fd; f->path = hp;
+	setLastError(existed && (disp == 2 || disp == 4) ? 183 : 0);
+	ret(c, newHandle(f));
+}
+File* fileOf(uint64_t h)
+{
+	if (h == ~9ull || h == ~10ull || h == ~11ull) return (File*)getHandle(stdHandle((int)(~h) - 9), KFile);
+	return (File*)getHandle(h, KFile);
+}
+}
+
+IMPORT(KERNEL32, GetStdHandle) { int64_t n = (int64_t)arg(c, 0); ret(c, n >= -12 && n <= -10 ? stdHandle((int)(-10 - n)) : ~0ull); }
+IMPORT(KERNEL32, SetStdHandle) { ret(c, 1); }
+IMPORT(KERNEL32, GetFileType) { File* f = fileOf(arg(c, 0)); ret(c, !f ? 0 : f->console ? 2 : 1); }
+IMPORT(KERNEL32, GetConsoleMode) { ret(c, 0); }
+IMPORT(KERNEL32, GetConsoleCP) { ret(c, 437); }
+IMPORT(KERNEL32, WriteConsoleW) { log("console: %s", narrowN(wstr(arg(c, 1)), (size_t)arg(c, 2)).c_str()); if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), (uint32_t)arg(c, 2)); ret(c, 1); }
+IMPORT(KERNEL32, ReadConsoleW) { ret(c, 0); }
+IMPORT(KERNEL32, PeekNamedPipe) { ret(c, 0); }
+
+IMPORT(KERNEL32, CreateFileW) { openFile(c, narrow(wstr(arg(c, 0))), (uint32_t)arg(c, 1), (uint32_t)arg(c, 4)); }
+IMPORT(KERNEL32, CreateFileA) { openFile(c, ptr<const char>(arg(c, 0)), (uint32_t)arg(c, 1), (uint32_t)arg(c, 4)); }
+IMPORT(KERNEL32, ReadFile)
+{
+	File* f = fileOf(arg(c, 0));
+	if (!f) { setLastError(6); ret(c, 0); return; }
+	ssize_t n = read(f->fd, ptr<void>(arg(c, 1)), (size_t)(uint32_t)arg(c, 2));
+	if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), n > 0 ? (uint32_t)n : 0);
+	ret(c, n >= 0);
+}
+IMPORT(KERNEL32, WriteFile)
+{
+	File* f = fileOf(arg(c, 0));
+	if (!f) { setLastError(6); ret(c, 0); return; }
+	ssize_t n = write(f->fd, ptr<void>(arg(c, 1)), (size_t)(uint32_t)arg(c, 2));
+	if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), n > 0 ? (uint32_t)n : 0);
+	ret(c, n >= 0);
+}
+IMPORT(KERNEL32, SetFilePointerEx)
+{
+	File* f = fileOf(arg(c, 0));
+	if (!f) { setLastError(6); ret(c, 0); return; }
+	off_t r = lseek(f->fd, (off_t)(int64_t)arg(c, 1), (int)arg(c, 3));
+	if (r < 0) { setLastError(131); ret(c, 0); return; }
+	if (arg(c, 2)) guest::store<int64_t>(arg(c, 2), r);
+	ret(c, 1);
+}
+IMPORT(KERNEL32, SetFilePointer)
+{
+	File* f = fileOf(arg(c, 0));
+	if (!f) { setLastError(6); ret(c, 0xffffffffu); return; }
+	int64_t dist = (int32_t)arg(c, 1);
+	if (arg(c, 2)) dist = (int64_t)(((uint64_t)guest::load<uint32_t>(arg(c, 2)) << 32) | (uint32_t)arg(c, 1));
+	off_t r = lseek(f->fd, (off_t)dist, (int)arg(c, 3));
+	if (r < 0) { setLastError(131); ret(c, 0xffffffffu); return; }
+	if (arg(c, 2)) guest::store<uint32_t>(arg(c, 2), (uint32_t)((uint64_t)r >> 32));
+	ret(c, (uint32_t)r);
+}
+IMPORT(KERNEL32, GetFileSizeEx)
+{
+	File* f = fileOf(arg(c, 0));
+	struct stat st;
+	if (!f || fstat(f->fd, &st)) { ret(c, 0); return; }
+	guest::store<int64_t>(arg(c, 1), st.st_size);
+	ret(c, 1);
+}
+IMPORT(KERNEL32, GetFileSize)
+{
+	File* f = fileOf(arg(c, 0));
+	struct stat st;
+	if (!f || fstat(f->fd, &st)) { ret(c, 0xffffffffu); return; }
+	if (arg(c, 1)) guest::store<uint32_t>(arg(c, 1), (uint32_t)((uint64_t)st.st_size >> 32));
+	ret(c, (uint32_t)st.st_size);
+}
+IMPORT(KERNEL32, GetFileTime)
+{
+	File* f = fileOf(arg(c, 0));
+	struct stat st;
+	if (!f || fstat(f->fd, &st)) { ret(c, 0); return; }
+	uint64_t t = toFileTime(st.st_mtime);
+	for (int i = 1; i <= 3; i++) if (arg(c, i)) guest::store<uint64_t>(arg(c, i), t);
+	ret(c, 1);
+}
+IMPORT(KERNEL32, GetFileInformationByHandle)
+{
+	File* f = fileOf(arg(c, 0));
+	struct stat st;
+	if (!f || fstat(f->fd, &st)) { ret(c, 0); return; }
+	uint8_t* o = ptr<uint8_t>(arg(c, 1));
+	memset(o, 0, 52);
+	*(uint32_t*)o = attrsOf(st);
+	uint64_t t = toFileTime(st.st_mtime);
+	memcpy(o + 4, &t, 8); memcpy(o + 12, &t, 8); memcpy(o + 20, &t, 8);
+	*(uint32_t*)(o + 28) = (uint32_t)st.st_dev;
+	*(uint32_t*)(o + 32) = (uint32_t)((uint64_t)st.st_size >> 32);
+	*(uint32_t*)(o + 36) = (uint32_t)st.st_size;
+	*(uint32_t*)(o + 40) = 1;
+	*(uint32_t*)(o + 44) = (uint32_t)((uint64_t)st.st_ino >> 32);
+	*(uint32_t*)(o + 48) = (uint32_t)st.st_ino;
+	ret(c, 1);
+}
+IMPORT(KERNEL32, GetFileInformationByHandleEx) { setLastError(50); ret(c, 0); }
+IMPORT(KERNEL32, FlushFileBuffers) { ret(c, 1); }
+IMPORT(KERNEL32, SetEndOfFile)
+{
+	File* f = fileOf(arg(c, 0));
+	if (!f) { ret(c, 0); return; }
+	off_t pos = lseek(f->fd, 0, SEEK_CUR);
+	ret(c, ftruncate(f->fd, pos) == 0);
+}
+IMPORT(KERNEL32, LockFileEx) { ret(c, 1); }
+IMPORT(KERNEL32, UnlockFileEx) { ret(c, 1); }
+IMPORT(KERNEL32, LockFile) { ret(c, 1); }
+IMPORT(KERNEL32, UnlockFile) { ret(c, 1); }
+
+static uint32_t fileAttrs(const std::string& win)
+{
+	struct stat st;
+	if (stat(hostPath(win).c_str(), &st)) { setLastError(2); return 0xffffffffu; }
+	return attrsOf(st);
+}
+IMPORT(KERNEL32, GetFileAttributesW) { ret(c, fileAttrs(narrow(wstr(arg(c, 0))))); }
+IMPORT(KERNEL32, GetFileAttributesA) { ret(c, fileAttrs(ptr<const char>(arg(c, 0)))); }
+IMPORT(KERNEL32, GetFileAttributesExW)
+{
+	struct stat st;
+	if (stat(hostPath(narrow(wstr(arg(c, 0)))).c_str(), &st)) { setLastError(2); ret(c, 0); return; }
+	uint8_t* o = ptr<uint8_t>(arg(c, 2));
+	*(uint32_t*)o = attrsOf(st);
+	uint64_t t = toFileTime(st.st_mtime);
+	memcpy(o + 4, &t, 8); memcpy(o + 12, &t, 8); memcpy(o + 20, &t, 8);
+	*(uint32_t*)(o + 28) = (uint32_t)((uint64_t)st.st_size >> 32);
+	*(uint32_t*)(o + 32) = (uint32_t)st.st_size;
+	ret(c, 1);
+}
+IMPORT(KERNEL32, SetFileAttributesW) { ret(c, 1); }
+IMPORT(KERNEL32, CreateDirectoryW)
+{
+	std::string hp = hostPath(narrow(wstr(arg(c, 0))));
+	if (mkdir(hp.c_str(), 0755)) { setLastError(errno == EEXIST ? 183 : 3); ret(c, 0); return; }
+	ret(c, 1);
+}
+IMPORT(KERNEL32, RemoveDirectoryW) { ret(c, rmdir(hostPath(narrow(wstr(arg(c, 0)))).c_str()) == 0); }
+IMPORT(KERNEL32, DeleteFileW) { ret(c, unlink(hostPath(narrow(wstr(arg(c, 0)))).c_str()) == 0); }
+IMPORT(KERNEL32, DeleteFileA) { ret(c, unlink(hostPath(ptr<const char>(arg(c, 0))).c_str()) == 0); }
+IMPORT(KERNEL32, MoveFileExW)
+{
+	std::string a = hostPath(narrow(wstr(arg(c, 0)))), b = hostPath(narrow(wstr(arg(c, 1))));
+	ret(c, rename(a.c_str(), b.c_str()) == 0);
+}
+IMPORT(KERNEL32, CopyFileW)
+{
+	std::string a = hostPath(narrow(wstr(arg(c, 0)))), b = hostPath(narrow(wstr(arg(c, 1))));
+	FILE* in = fopen(a.c_str(), "rb");
+	if (!in) { setLastError(2); ret(c, 0); return; }
+	if (arg(c, 2)) { struct stat st; if (stat(b.c_str(), &st) == 0) { fclose(in); setLastError(80); ret(c, 0); return; } }
+	FILE* out = fopen(b.c_str(), "wb");
+	if (!out) { fclose(in); ret(c, 0); return; }
+	char buf[65536];
+	size_t n;
+	while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, out);
+	fclose(in); fclose(out);
+	ret(c, 1);
+}
+
+// ---- directory search (WIN32_FIND_DATAW: 592 bytes)
+static void fillFind(uint64_t out, const std::string& dir, const std::string& name)
+{
+	uint8_t* o = ptr<uint8_t>(out);
+	memset(o, 0, 592);
+	struct stat st{};
+	stat((dir + "/" + name).c_str(), &st);
+	*(uint32_t*)o = attrsOf(st);
+	uint64_t t = toFileTime(st.st_mtime);
+	memcpy(o + 4, &t, 8); memcpy(o + 12, &t, 8); memcpy(o + 20, &t, 8);
+	*(uint32_t*)(o + 28) = (uint32_t)((uint64_t)st.st_size >> 32);
+	*(uint32_t*)(o + 32) = (uint32_t)st.st_size;
+	putW(out + 44, 260, widen(name));
+}
+IMPORT(KERNEL32, FindFirstFileExW)
+{
+	std::string win = narrow(wstr(arg(c, 0)));
+	size_t k = win.find_last_of("\\/");
+	std::string pattern = k == std::string::npos ? win : win.substr(k + 1);
+	std::string dirWin = k == std::string::npos ? "." : win.substr(0, k);
+	auto* f = new Find();
+	f->dir = hostPath(dirWin);
+	f->pattern = lower(pattern);
+	if (DIR* d = opendir(f->dir.c_str()))
+	{
+		while (dirent* e = readdir(d))
+		{
+			std::string n = e->d_name;
+			if (fnmatch(f->pattern == "*.*" ? "*" : f->pattern.c_str(), lower(n).c_str(), 0) == 0) f->names.push_back(n);
+		}
+		closedir(d);
+	}
+	if (f->names.empty()) { delete f; setLastError(2); ret(c, ~0ull); return; }
+	fillFind(arg(c, 2), f->dir, f->names[0]);
+	f->next = 1;
+	ret(c, newHandle(f));
+}
+IMPORT(KERNEL32, FindNextFileW)
+{
+	auto* f = (Find*)getHandle(arg(c, 0), KFind);
+	if (!f || f->next >= f->names.size()) { setLastError(18); ret(c, 0); return; }
+	fillFind(arg(c, 1), f->dir, f->names[f->next++]);
+	ret(c, 1);
+}
+IMPORT(KERNEL32, FindClose) { closeHandle(arg(c, 0)); ret(c, 1); }
+
+// ---- paths and directories
+static std::u16string& curDir() { static std::u16string d = u"C:\\Witcher3\\bin\\x64"; return d; }
+IMPORT(KERNEL32, GetCurrentDirectoryW)
+{
+	uint32_t cap = (uint32_t)arg(c, 0);
+	ret(c, putW(arg(c, 1), cap, curDir()));
+}
+IMPORT(KERNEL32, SetCurrentDirectoryW) { curDir() = wstr(arg(c, 0)); log("SetCurrentDirectory(%s)", narrow(curDir().c_str()).c_str()); ret(c, 1); }
+static std::u16string fullPath(std::u16string p)
+{
+	bool abs = p.size() >= 2 && p[1] == u':';
+	if (!abs) p = curDir() + u"\\" + p;
+	// collapse . and ..
+	std::vector<std::u16string> parts;
+	std::u16string cur;
+	for (size_t i = 0; i <= p.size(); i++)
+	{
+		if (i == p.size() || p[i] == u'\\' || p[i] == u'/')
+		{
+			if (cur == u"..") { if (parts.size() > 1) parts.pop_back(); }
+			else if (!cur.empty() && cur != u".") parts.push_back(cur);
+			cur.clear();
+		}
+		else cur += p[i];
+	}
+	std::u16string o;
+	for (size_t i = 0; i < parts.size(); i++) o += (i ? u"\\" : u"") + parts[i];
+	if (parts.size() == 1) o += u"\\";
+	return o;
+}
+IMPORT(KERNEL32, GetFullPathNameW)
+{
+	std::u16string r = fullPath(wstr(arg(c, 0)));
+	uint32_t n = putW(arg(c, 2), (uint32_t)arg(c, 1), r);
+	if (arg(c, 3) && n == r.size())
+	{
+		size_t k = r.find_last_of(u'\\');
+		guest::store<uint64_t>(arg(c, 3), k == std::u16string::npos ? 0 : arg(c, 2) + 2 * (k + 1));
+	}
+	ret(c, n);
+}
+IMPORT(KERNEL32, GetFullPathNameA)
+{
+	std::string r = narrow(fullPath(widen(ptr<const char>(arg(c, 0)))).c_str());
+	ret(c, putA(arg(c, 2), (uint32_t)arg(c, 1), r));
+}
+IMPORT(KERNEL32, GetTempPathW) { mkdirs(config.dataRoot + "/drive_c/Temp"); ret(c, putW(arg(c, 1), (uint32_t)arg(c, 0), u"C:\\Temp\\")); }
+IMPORT(KERNEL32, GetTempPathA) { mkdirs(config.dataRoot + "/drive_c/Temp"); ret(c, putA(arg(c, 1), (uint32_t)arg(c, 0), "C:\\Temp\\")); }
+IMPORT(KERNEL32, GetDriveTypeW) { ret(c, 3); }
+IMPORT(KERNEL32, GetDiskFreeSpaceExW)
+{
+	struct statvfs v;
+	statvfs(config.gameRoot.c_str(), &v);
+	uint64_t fr = (uint64_t)v.f_bavail * v.f_frsize, total = (uint64_t)v.f_blocks * v.f_frsize;
+	if (arg(c, 1)) guest::store<uint64_t>(arg(c, 1), fr);
+	if (arg(c, 2)) guest::store<uint64_t>(arg(c, 2), total);
+	if (arg(c, 3)) guest::store<uint64_t>(arg(c, 3), fr);
+	ret(c, 1);
+}
+static void diskFree(CPU* c)
+{
+	struct statvfs v;
+	statvfs(config.gameRoot.c_str(), &v);
+	if (arg(c, 1)) guest::store<uint32_t>(arg(c, 1), 8);
+	if (arg(c, 2)) guest::store<uint32_t>(arg(c, 2), 512);
+	if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), (uint32_t)std::min<uint64_t>(0xffffffffu, (uint64_t)v.f_bavail * v.f_frsize / 4096));
+	if (arg(c, 4)) guest::store<uint32_t>(arg(c, 4), (uint32_t)std::min<uint64_t>(0xffffffffu, (uint64_t)v.f_blocks * v.f_frsize / 4096));
+	ret(c, 1);
+}
+IMPORT(KERNEL32, GetDiskFreeSpaceW) { diskFree(c); }
+IMPORT(KERNEL32, GetDiskFreeSpaceA) { diskFree(c); }
+IMPORT(KERNEL32, GetVolumeInformationW)
+{
+	if (arg(c, 1)) putW(arg(c, 1), (uint32_t)arg(c, 2), u"WITCHER");
+	if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), 0x1234abcd);
+	if (arg(c, 4)) guest::store<uint32_t>(arg(c, 4), 255);
+	if (arg(c, 5)) guest::store<uint32_t>(arg(c, 5), 0x3);
+	if (arg(c, 6)) putW(arg(c, 6), (uint32_t)arg(c, 7), u"NTFS");
+	ret(c, 1);
+}
+
+// ---- file mappings: read-only views of whole files (mmap)
+IMPORT(KERNEL32, CreateFileMappingW)
+{
+	File* f = fileOf(arg(c, 0));
+	if (!f) { setLastError(6); ret(c, 0); return; }
+	auto* m = new Mapping();
+	m->fd = dup(f->fd);
+	struct stat st;
+	fstat(m->fd, &st);
+	m->size = ((uint64_t)(uint32_t)arg(c, 3) << 32) | (uint32_t)arg(c, 4);
+	if (!m->size) m->size = st.st_size;
+	ret(c, newHandle(m));
+}
+IMPORT(KERNEL32, CreateFileMappingA) { imp_KERNEL32_CreateFileMappingW(c); }
+IMPORT(KERNEL32, MapViewOfFile)
+{
+	auto* m = (Mapping*)getHandle(arg(c, 0), KMapping);
+	if (!m) { setLastError(6); ret(c, 0); return; }
+	uint64_t off = ((uint64_t)(uint32_t)arg(c, 2) << 32) | (uint32_t)arg(c, 3), size = arg(c, 4);
+	if (!size) size = m->size - off;
+	void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE, m->fd, (off_t)off);
+	ret(c, p == MAP_FAILED ? 0 : (uint64_t)(uintptr_t)p);
+}
+IMPORT(KERNEL32, UnmapViewOfFile) { ret(c, 1); }
+IMPORT(KERNEL32, FlushViewOfFile) { ret(c, 1); }

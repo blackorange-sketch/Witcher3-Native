@@ -1,0 +1,112 @@
+// Shared pieces of the x64 runtime: logging, import arguments, guest calls, UTF-16 strings, handles, threads.
+#pragma once
+#include <atomic>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "cpu64.h"
+
+namespace rt
+{
+// ---- configuration
+struct Config
+{
+	std::string gameRoot = ".";             // host folder of the game (what the guest sees as C:\Witcher3)
+	std::string dataRoot = "/tmp/w3-data";   // writable: Documents, AppData, temp
+	std::string exePath;                    // host path of witcher3.exe
+	bool traceImports = false;              // log every import call
+};
+extern Config config;
+
+void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+[[noreturn]] void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+
+// ---- import arguments (Win64: rcx rdx r8 r9, then the stack above the 32-byte shadow space; [rsp] is the return
+// address while a host function runs)
+inline uint64_t arg(CPU* c, int i)
+{
+	switch (i)
+	{
+	case 0: return c->r[RCX];
+	case 1: return c->r[RDX];
+	case 2: return c->r[R8];
+	case 3: return c->r[R9];
+	default: return guest::load<uint64_t>(c->r[RSP] + 8 + 8ull * i);
+	}
+}
+inline float argf(CPU* c, int i) { return i < 4 ? c->xmm[i].f[0] : guest::load<float>(c->r[RSP] + 8 + 8ull * i); }
+inline void ret(CPU* c, uint64_t v) { c->r[RAX] = v; }
+template <class T> inline T* ptr(uint64_t a) { return (T*)(uintptr_t)a; }
+
+// ---- calls into guest code from the host (callbacks, thread entries, TLS callbacks)
+using LiftedFnPtr = void (*)(CPU*);
+LiftedFnPtr liftedAt(uint64_t addr);    // nullptr when the address is no lifted function
+uint64_t guestCall(CPU* c, uint64_t fn, std::initializer_list<uint64_t> args);
+
+// ---- strings
+std::string narrow(const char16_t* s);                   // UTF-16 -> UTF-8
+std::string narrowN(const char16_t* s, size_t n);
+std::u16string widen(const std::string& s);              // UTF-8 -> UTF-16
+inline const char16_t* wstr(uint64_t a) { return (const char16_t*)(uintptr_t)a; }
+size_t wlen(const char16_t* s);
+// copies with a terminating zero into a guest buffer of `cap` characters; returns the length (or the needed size + 1
+// when it does not fit, as most Win32 string functions do)
+uint32_t putW(uint64_t dst, uint32_t cap, const std::u16string& s);
+uint32_t putA(uint64_t dst, uint32_t cap, const std::string& s);
+
+// ---- paths: Windows paths of the guest <-> host paths
+std::string hostPath(const std::string& winPath);       // C:\Witcher3\content\x.bundle -> <gameRoot>/content/x.bundle (case-insensitive lookup)
+std::string winGameDir();                                // the guest's view of the game folder
+
+// ---- threads: per-thread guest state
+struct ThreadCtx
+{
+	CPU* cpu = nullptr;
+	uint64_t teb = 0;
+	uint32_t tid = 0;
+	uint64_t stackLow = 0, stackHigh = 0;
+};
+ThreadCtx& thisThread();
+void setLastError(uint32_t e);
+uint32_t getLastError();
+uint64_t makeTeb(uint64_t stackLow, uint64_t stackHigh, uint32_t tid);
+uint64_t newStack(size_t size, uint64_t& low);
+uint32_t newTid();
+
+// ---- process image (loader64.cpp)
+struct Image
+{
+	uint64_t base = 0, size = 0, entry = 0;
+	uint64_t tlsIndexAddr = 0, tlsStart = 0, tlsEnd = 0, tlsZeroFill = 0, tlsCallbacks = 0;
+	uint64_t peb = 0, processParams = 0;
+	uint32_t stackReserve = 0;
+};
+extern Image image;
+bool loadImage(const std::string& path);
+uint64_t newTlsBlock();                                  // per-thread copy of the static TLS template
+void runTlsCallbacks(CPU* c, uint32_t reason);
+
+// ---- kernel objects
+enum Kind { KNone, KFile, KEvent, KMutex, KSemaphore, KThread, KMapping, KFind, KProcess, KModule, KOther };
+struct Object { Kind kind; virtual ~Object() = default; explicit Object(Kind k) : kind(k) {} };
+uint64_t newHandle(Object* o);
+Object* getHandle(uint64_t h, Kind k = KNone);
+bool closeHandle(uint64_t h);
+}
+
+// Registers a host implementation of an import: IMPORT(KERNEL32, GetTickCount) { rt::ret(c, ...); }
+namespace imports { using HostFn = void (*)(CPU*); void registerFn(const char* dll, const char* name, HostFn fn); }
+#define IMPORT(dll, name) \
+	static void imp_##dll##_##name(CPU* c); \
+	static const bool reg_##dll##_##name = (imports::registerFn(#dll ".dll", #name, imp_##dll##_##name), true); \
+	static void imp_##dll##_##name(CPU* c)
+// for import names that are not C identifiers (ordinals): IMPORT_AS(XINPUT1_3, XInputGetState, "#2")
+#define IMPORT_AS(dll, cname, str) \
+	static void imp_##dll##_##cname(CPU* c); \
+	static const bool reg_##dll##_##cname = (imports::registerFn(#dll ".dll", str, imp_##dll##_##cname), true); \
+	static void imp_##dll##_##cname(CPU* c)
