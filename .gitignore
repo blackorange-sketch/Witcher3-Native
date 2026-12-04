@@ -1,0 +1,5 @@
+game/
+lifted/
+*.exe
+*.dll
+build/
