@@ -9,6 +9,9 @@ Status: **research** — see [docs/PLAN.md](docs/PLAN.md) (Ukrainian).
 
 ## Tools
 
+- `tools/lift64.cpp`, `tools/lift64_pe.cpp` — the x86-64 → C lifter (derived from RA3-Native's x86-32 lifter) and the driver that finds all functions of a PE32+ image, lifts them and reports coverage: `lift64_pe witcher3.exe [--emit-dir DIR] [--report FILE]`.
+- `tests/run_tests64.py` — differential tests: every snippet runs natively on the x86-64 host and lifted, results compared (`CAPSTONE=<capstone dir> python3 tests/run_tests64.py`).
+
 - `tools/pe_info.py <witcher3.exe>` — PE headers, sections, imports, function count.
 - `tools/w3_census.py <witcher3.exe>` — instruction census over all functions from `.pdata` (scope of the lifter).
 
