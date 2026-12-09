@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <map>
+#include <unordered_map>
 #include <mutex>
 #include <thread>
 
@@ -134,7 +135,18 @@ std::string hostPath(const std::string& winPath)
 	if (p.compare(0, 4, "//?/") == 0) p = p.substr(4);
 	std::string lp = lower(p);
 	std::string root, rest;
-	if (lp.compare(0, 11, "c:/witcher3") == 0 && (lp.size() == 11 || lp[11] == '/')) { root = config.gameRoot; rest = p.substr(11); }
+	bool game = lp.compare(0, 11, "c:/witcher3") == 0 && (lp.size() == 11 || lp[11] == '/');
+	// the game folder is read-only for the game: its case-insensitive lookups are cached (each one costs a
+	// stat per path component, slow on Android's shared storage)
+	static std::mutex cacheMu;
+	static std::unordered_map<std::string, std::string> cache;
+	if (game)
+	{
+		std::lock_guard<std::mutex> l(cacheMu);
+		auto it = cache.find(lp);
+		if (it != cache.end()) return it->second;
+	}
+	if (game) { root = config.gameRoot; rest = p.substr(11); }
 	else if (lp.size() >= 2 && lp[1] == ':') { root = config.dataRoot + "/drive_" + lp.substr(0, 1); rest = p.size() > 3 ? p.substr(3) : ""; }
 	else
 	{
@@ -154,6 +166,11 @@ std::string hostPath(const std::string& winPath)
 		if (comp == "..") { size_t k = out.rfind('/'); if (k != std::string::npos && k > 0) out = out.substr(0, k); }
 		else if (!comp.empty() && comp != ".") out += "/" + matchEntry(out, comp);
 		i = j + 1;
+	}
+	if (game)
+	{
+		std::lock_guard<std::mutex> l(cacheMu);
+		cache[lp] = out;
 	}
 	return out;
 }
@@ -186,6 +203,7 @@ ThreadCtx& thisThread() { return tctx; }
 // every 10 s: each guest thread's import calls and the last import it called (hangs and slow loading show up here)
 static std::mutex thrMu;
 static std::vector<ThreadCtx*> threads;
+std::string (*watchExtra)() = nullptr;
 void registerThread(ThreadCtx* t) { std::lock_guard<std::mutex> l(thrMu); threads.push_back(t); }
 void unregisterThread(ThreadCtx* t) { std::lock_guard<std::mutex> l(thrMu); threads.erase(std::remove(threads.begin(), threads.end(), t), threads.end()); }
 void startWatchdog()
@@ -205,6 +223,7 @@ void startWatchdog()
 				line += b;
 				prev[t] = n;
 			}
+			if (watchExtra) line += " " + watchExtra();
 			log("[watch]%s", line.c_str());
 		}
 	}).detach();

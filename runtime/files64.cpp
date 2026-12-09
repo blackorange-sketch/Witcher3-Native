@@ -52,6 +52,24 @@ uint64_t stdHandle(int which)
 	return h[which];
 }
 
+// start-up I/O statistics for the watchdog: counts, time spent, the last path
+struct IoStats
+{
+	std::mutex mu;
+	std::string lastFind, lastOpen;
+	uint64_t finds = 0, opens = 0, findUs = 0, openUs = 0;
+} io;
+uint64_t nowUs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000; }
+std::string ioStats()
+{
+	std::lock_guard<std::mutex> l(io.mu);
+	char b[128];
+	snprintf(b, sizeof b, "io: %llu finds (%llu ms), %llu opens (%llu ms); last find ", (unsigned long long)io.finds, (unsigned long long)io.findUs / 1000,
+		(unsigned long long)io.opens, (unsigned long long)io.openUs / 1000);
+	return b + io.lastFind + "; last open " + io.lastOpen;
+}
+struct IoStatsInit { IoStatsInit() { watchExtra = ioStats; } } ioStatsInit;
+
 uint32_t attrsOf(const struct stat& st) { return S_ISDIR(st.st_mode) ? 0x10 : 0x80; }
 
 void mkdirs(const std::string& p)
@@ -62,6 +80,7 @@ void mkdirs(const std::string& p)
 
 void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp, uint32_t attrs)
 {
+	uint64_t t0 = nowUs();
 	std::string hp = hostPath(win);
 	int flags = (access & 0x40000000) ? ((access & 0x80000000) ? O_RDWR : O_WRONLY) : O_RDONLY;   // GENERIC_WRITE / READ
 	switch (disp)
@@ -93,8 +112,9 @@ void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp, ui
 	}
 	auto* f = new File(); f->fd = fd; f->path = hp;
 	f->overlapped = (attrs & 0x40000000) != 0;
-	static std::atomic<int> logged{0};
-	if (logged++ < 300) log("open %s", win.c_str());   // the first files the game opens (start-up progress)
+	uint64_t n;
+	{ std::lock_guard<std::mutex> l(io.mu); n = io.opens++; io.lastOpen = win; io.openUs += nowUs() - t0; }
+	if (n < 300 || n % 200 == 0) log("open #%llu %s", (unsigned long long)n, win.c_str());   // start-up progress
 	setLastError(existed && (disp == 2 || disp == 4) ? 183 : 0);
 	ret(c, newHandle(f));
 }
@@ -306,6 +326,7 @@ static bool winMatch(const std::string& pat, const std::string& name)
 }
 IMPORT(KERNEL32, FindFirstFileExW)
 {
+	uint64_t t0 = nowUs();
 	std::string win = narrow(wstr(arg(c, 0)));
 	size_t k = win.find_last_of("\\/");
 	std::string pattern = k == std::string::npos ? win : win.substr(k + 1);
@@ -322,8 +343,9 @@ IMPORT(KERNEL32, FindFirstFileExW)
 		}
 		closedir(d);
 	}
-	static std::atomic<int> logged{0};
-	if (logged++ < 200) log("find %s -> %zu", win.c_str(), f->names.size());
+	uint64_t n;
+	{ std::lock_guard<std::mutex> l(io.mu); n = io.finds++; io.lastFind = win; io.findUs += nowUs() - t0; }
+	if (n < 200 || n % 1000 == 0) log("find #%llu %s -> %zu", (unsigned long long)n, win.c_str(), f->names.size());
 	if (f->names.empty()) { delete f; setLastError(2); ret(c, ~0ull); return; }
 	fillFind(arg(c, 2), f->dir, f->names[0]);
 	f->next = 1;

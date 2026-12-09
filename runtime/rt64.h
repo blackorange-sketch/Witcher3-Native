@@ -82,6 +82,7 @@ ThreadCtx& thisThread();
 void registerThread(ThreadCtx* t);                       // shown by the watchdog
 void unregisterThread(ThreadCtx* t);
 void startWatchdog();
+extern std::string (*watchExtra)();                      // extra text for each watchdog line (file I/O stats)
 bool setEventHandle(uint64_t h);                          // SetEvent for host code (overlapped I/O completion)
 void setLastError(uint32_t e);
 uint32_t getLastError();
