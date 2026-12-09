@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <mutex>
 
 namespace imports
@@ -32,7 +33,15 @@ uint64_t add(const std::string& dll, const std::string& name, HostFn fn, uint64_
 {
 	if (entries().size() >= MaxEntries) { fprintf(stderr, "too many import stubs\n"); abort(); }
 	uint64_t stub = stubBase + entries().size() * Stride;
-	entries().push_back({dll, name, stub, fn, 0, user});
+	static const std::set<std::string> noisy = {"EnterCriticalSection", "LeaveCriticalSection", "TryEnterCriticalSection",
+		"EncodePointer", "DecodePointer", "TlsGetValue", "TlsSetValue", "FlsGetValue", "FlsSetValue", "GetLastError",
+		"SetLastError", "HeapAlloc", "HeapFree", "HeapReAlloc", "HeapSize", "QueryPerformanceCounter", "GetCurrentThreadId",
+		"AcquireSRWLockExclusive", "ReleaseSRWLockExclusive", "AcquireSRWLockShared", "ReleaseSRWLockShared",
+		"InterlockedFlushSList", "InterlockedPushEntrySList", "InterlockedPopEntrySList", "GetTickCount", "timeGetTime",
+		"Sleep", "SwitchToThread", "WaitForSingleObject", "SetEvent", "ResetEvent", "DeleteCriticalSection",
+		"InitializeCriticalSectionAndSpinCount", "InitializeCriticalSection", "InitializeCriticalSectionEx",
+		"WakeConditionVariable", "WakeAllConditionVariable", "SleepConditionVariableCS", "SleepConditionVariableSRW"};
+	entries().push_back({dll, name, stub, fn, 0, user, noisy.count(name) > 0});
 	published = entries().size();
 	return stub;
 }

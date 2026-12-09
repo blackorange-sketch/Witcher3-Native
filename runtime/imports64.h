@@ -18,6 +18,7 @@ struct Entry
 	HostFn fn;               // nullptr until implemented (logged as missing)
 	uint64_t calls = 0;
 	uint64_t user = 0;       // free for the implementation (COM method index, object)
+	bool noisy = false;      // very frequent and uninformative: left out of the recent-calls ring
 };
 
 extern thread_local Entry* current;   // the entry being dispatched on this thread

@@ -110,7 +110,7 @@ IMPORT(USER32, PostMessageW)
 	queues[thisThread().tid].push_back({arg(c, 0), (uint32_t)arg(c, 1), arg(c, 2), arg(c, 3)});
 	ret(c, 1);
 }
-IMPORT(USER32, PostQuitMessage) { std::lock_guard<std::mutex> l(mu); quitPosted = true; queues[thisThread().tid].push_back({0, 0x0012, arg(c, 0), 0}); }
+IMPORT(USER32, PostQuitMessage) { log("PostQuitMessage(%d) from %llx", (int)arg(c, 0), (unsigned long long)guest::load<uint64_t>(c->r[RSP])); std::lock_guard<std::mutex> l(mu); quitPosted = true; queues[thisThread().tid].push_back({0, 0x0012, arg(c, 0), 0}); }
 static bool popMsg(uint64_t out, bool remove)
 {
 	std::lock_guard<std::mutex> l(mu);

@@ -40,9 +40,9 @@ void log(const char* fmt, ...)
 void dumpRecentImports(ThreadCtx& t)
 {
 	log("last import calls of thread %u (oldest first):", t.tid);
-	for (unsigned i = 0; i < 48; i++)
+	for (unsigned i = 0; i < 256; i++)
 	{
-		const ThreadCtx::Recent& r = t.recent[(t.recentPos + i) % 48];
+		const ThreadCtx::Recent& r = t.recent[(t.recentPos + i) % 256];
 		if (!r.name) continue;
 		log("  %s(%llx, %llx) -> %llx  from %llx", r.name, (unsigned long long)r.a0, (unsigned long long)r.a1, (unsigned long long)r.ret, (unsigned long long)r.caller);
 	}

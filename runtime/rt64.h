@@ -82,7 +82,7 @@ struct ThreadCtx
 	const char* lastImport = "";
 	uint64_t lastCaller = 0;
 	struct Recent { const char* name; uint64_t caller, a0, a1, ret; };
-	Recent recent[48] = {};                  // the last import calls (dumped on exit and on fatal errors)
+	Recent recent[256] = {};                  // the last import calls (dumped on exit and on fatal errors)
 	unsigned recentPos = 0;                // guest return address of that import call            // for the watchdog: what the thread last called, and how often
 	std::atomic<uint64_t> importCalls{0};
 };

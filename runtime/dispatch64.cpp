@@ -45,7 +45,15 @@ static void callImport(CPU* c, imports::Entry* en)
 		t.lastCaller = guest::load<uint64_t>(c->r[RSP]);
 		t.importCalls.fetch_add(1, std::memory_order_relaxed);
 	}
-	ThreadCtx::Recent& rec = thisThread().recent[thisThread().recentPos++ % 48];
+	// the ring skips the very frequent calls that say nothing about what the game is doing
+	static ThreadCtx::Recent scratch;
+	ThreadCtx::Recent* recp = &scratch;
+	if (!en->noisy)
+	{
+		ThreadCtx& t = thisThread();
+		recp = &t.recent[t.recentPos++ % 256];
+	}
+	ThreadCtx::Recent& rec = *recp;
 	rec = {en->name.c_str(), guest::load<uint64_t>(c->r[RSP]), c->r[RCX], c->r[RDX], 0};
 	imports::Entry* prev = imports::current;
 	imports::current = en;
