@@ -269,18 +269,25 @@ struct Emit
 		}
 		else
 		{
+			// address size: 64-bit registers, or 32-bit ones with the 0x67 prefix (the sum wraps at 4 GB)
+			int asz = 0;
+			auto reg = [&](x86_reg rg, RegInfo& r) {
+				if (!regInfo(rg, r) || (r.size != 8 && r.size != 4) || r.high || (asz && asz != r.size)) { failed = true; return false; }
+				asz = r.size;
+				return true;
+			};
 			if (op.mem.base != X86_REG_INVALID)
 			{
 				RegInfo r;
-				if (!regInfo(op.mem.base, r) || r.size != 8) failed = true; else add(regName[r.idx]);
+				if (reg(op.mem.base, r)) add(regName[r.idx]);
 			}
 			if (op.mem.index != X86_REG_INVALID)
 			{
 				RegInfo r;
-				if (!regInfo(op.mem.index, r) || r.size != 8) failed = true;
-				else add(op.mem.scale == 1 ? std::string(regName[r.idx]) : fmt("%s * %d", regName[r.idx], op.mem.scale));
+				if (reg(op.mem.index, r)) add(op.mem.scale == 1 ? std::string(regName[r.idx]) : fmt("%s * %d", regName[r.idx], op.mem.scale));
 			}
 			if (op.mem.disp || s.empty()) add(hex((uint64_t)op.mem.disp));
+			if (asz == 4) s = "(uint32_t)(" + s + ")";
 		}
 		if (withSeg && op.mem.segment == X86_REG_GS) add("c->gsbase");
 		else if (withSeg && op.mem.segment == X86_REG_FS) failed = true;   // no fs segment on Win64

@@ -113,9 +113,61 @@ std::string winGameDir() { return "C:\\Witcher3\\bin\\x64"; }
 static std::string lower(std::string s) { for (auto& ch : s) ch = (char)tolower((unsigned char)ch); return s; }
 
 // one path component looked up case-insensitively in a host directory
-static std::string matchEntry(const std::string& dir, const std::string& name)
+// Listings of directories in the game folder, cached: the game only reads there, and on Android's shared
+// storage every stat/opendir is slow (the depot probes ~13000 directories that do not exist at start-up).
+static std::mutex dirMu;
+static std::unordered_map<std::string, std::shared_ptr<const DirList>> dirCache;
+static bool inGameFolder(const std::string& host)
 {
+	const std::string& g = config.gameRoot;
+	return !g.empty() && host.compare(0, g.size(), g) == 0 && (host.size() == g.size() || host[g.size()] == '/');
+}
+std::shared_ptr<const DirList> listDir(const std::string& host)
+{
+	bool cacheable = inGameFolder(host);
+	if (cacheable)
+	{
+		std::lock_guard<std::mutex> l(dirMu);
+		auto it = dirCache.find(host);
+		if (it != dirCache.end()) return it->second;
+	}
+	auto d = std::make_shared<DirList>();
+	if (DIR* h = opendir(host.c_str()))
+	{
+		d->exists = true;
+		while (dirent* e = readdir(h))
+		{
+			d->names.push_back(e->d_name);
+			d->byLower.emplace(lower(e->d_name), e->d_name);
+		}
+		closedir(h);
+	}
+	if (cacheable)
+	{
+		std::lock_guard<std::mutex> l(dirMu);
+		dirCache[host] = d;
+	}
+	return d;
+}
+void invalidateDirCache(const std::string& host)
+{
+	if (!inGameFolder(host)) return;
+	std::lock_guard<std::mutex> l(dirMu);
+	dirCache.clear();
+}
+
+// the entry of `dir` named `name` in any case; `found` = false when there is none
+static std::string matchEntry(const std::string& dir, const std::string& name, bool& found)
+{
+	if (inGameFolder(dir))
+	{
+		auto d = listDir(dir);
+		auto it = d->byLower.find(lower(name));
+		found = it != d->byLower.end();
+		return found ? it->second : name;
+	}
 	struct stat st;
+	found = true;
 	if (stat((dir + "/" + name).c_str(), &st) == 0) return name;
 	std::string ln = lower(name);
 	if (DIR* d = opendir(dir.c_str()))
@@ -123,6 +175,7 @@ static std::string matchEntry(const std::string& dir, const std::string& name)
 		while (dirent* e = readdir(d)) if (lower(e->d_name) == ln) { std::string r = e->d_name; closedir(d); return r; }
 		closedir(d);
 	}
+	found = false;
 	return name;
 }
 
@@ -157,6 +210,7 @@ std::string hostPath(const std::string& winPath)
 		return hostPath(cd + "\\" + winPath);
 	}
 	std::string out = root;
+	bool missing = false;
 	size_t i = 0;
 	while (i <= rest.size())
 	{
@@ -164,7 +218,13 @@ std::string hostPath(const std::string& winPath)
 		if (j == std::string::npos) j = rest.size();
 		std::string comp = rest.substr(i, j - i);
 		if (comp == "..") { size_t k = out.rfind('/'); if (k != std::string::npos && k > 0) out = out.substr(0, k); }
-		else if (!comp.empty() && comp != ".") out += "/" + matchEntry(out, comp);
+		else if (!comp.empty() && comp != ".")
+		{
+			// below a missing component nothing exists: no more lookups
+			bool found = false;
+			out += "/" + (missing ? comp : matchEntry(out, comp, found));
+			if (!found) missing = true;
+		}
 		i = j + 1;
 	}
 	if (game)

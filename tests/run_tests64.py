@@ -61,6 +61,7 @@ T("movzx", f"movzx eax, bl\nmovzx rdx, cx\nmovzx esi, byte [{SC+0x300:#x}]\nmovz
 T("movsx", f"movsx eax, bl\nmovsx rdx, cx\nmovsx rsi, byte [{SC+0x300:#x}]\nmovsx ax, bh\nmovsx edi, word [{SC+0x302:#x}]\nmovsx r11, r12w")
 T("movsxd", f"movsxd rax, ebx\nmovsxd rcx, dword [{SC+0x300:#x}]\nmovsxd r8, r9d")
 T("lea", "lea rax, [rbx+rcx*4+0x10]\nlea edx, [rsi+rdi]\nlea rcx, [rcx*8+5]\nlea si, [rbx+2]\nlea r8, [r9+r10*2-7]\nlea r11d, [r12+0x7fffffff]", 0xd5)
+T("lea addr32", "mov rcx, 0x1234567fffffff00\nmov rdx, 0x9abcdef000000200\nlea eax, [ecx+edx]\nlea r8d, [ecx+edx*4-8]\nlea r9, [ecx+0x7fffffff]\nlea r10d, [edx]", 0xd5)
 T("xchg", f"xchg rax, rbx\nxchg ecx, edx\nxchg cl, dl\nxchg [{SC+0x400:#x}], rsi\nxchg dx, di\nxchg r8d, r9d")
 T("push pop", "push rax\npush rbx\npush 0x7fffffff\npush -3\npop rcx\npop rdx\npop rsi\npush qword [0x20000100]\npop rdi\npop r8\npush r15\npop r14")
 T("leave", "push rbp\nmov rbp, rsp\nsub rsp, 32\nmov rax, 99\nleave")

@@ -7,6 +7,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_map>
+#include <memory>
 #include <vector>
 
 #include "cpu64.h"
@@ -52,7 +54,10 @@ LiftedFnPtr liftedAt(uint64_t addr);    // nullptr when the address is no lifted
 uint64_t guestCall(CPU* c, uint64_t fn, std::initializer_list<uint64_t> args);
 
 // ---- strings
-std::u16string& currentDir();                             // the guest's current directory (SetCurrentDirectory)
+std::u16string& currentDir();
+struct DirList { bool exists = false; std::vector<std::string> names; std::unordered_map<std::string, std::string> byLower; };
+std::shared_ptr<const DirList> listDir(const std::string& hostDir);   // cached inside the game folder
+void invalidateDirCache(const std::string& hostPath);    // after creating/removing something there                             // the guest's current directory (SetCurrentDirectory)
 std::string narrow(const char16_t* s);                   // UTF-16 -> UTF-8
 std::string narrowN(const char16_t* s, size_t n);
 std::u16string widen(const std::string& s);              // UTF-8 -> UTF-16

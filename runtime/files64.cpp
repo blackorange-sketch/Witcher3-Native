@@ -91,7 +91,7 @@ void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp, ui
 	case 4: flags |= O_CREAT; break;             // OPEN_ALWAYS
 	case 5: flags |= O_TRUNC; break;             // TRUNCATE_EXISTING
 	}
-	if (flags & O_CREAT) { size_t k = hp.rfind('/'); if (k != std::string::npos) mkdirs(hp.substr(0, k)); }
+	if (flags & O_CREAT) { size_t k = hp.rfind('/'); if (k != std::string::npos) mkdirs(hp.substr(0, k)); invalidateDirCache(hp); }
 	struct stat st;
 	bool existed = stat(hp.c_str(), &st) == 0;
 	if (existed && S_ISDIR(st.st_mode))
@@ -272,14 +272,16 @@ IMPORT(KERNEL32, CreateDirectoryW)
 {
 	std::string hp = hostPath(narrow(wstr(arg(c, 0))));
 	if (mkdir(hp.c_str(), 0755)) { setLastError(errno == EEXIST ? 183 : 3); ret(c, 0); return; }
+	invalidateDirCache(hp);
 	ret(c, 1);
 }
-IMPORT(KERNEL32, RemoveDirectoryW) { ret(c, rmdir(hostPath(narrow(wstr(arg(c, 0)))).c_str()) == 0); }
-IMPORT(KERNEL32, DeleteFileW) { ret(c, unlink(hostPath(narrow(wstr(arg(c, 0)))).c_str()) == 0); }
-IMPORT(KERNEL32, DeleteFileA) { ret(c, unlink(hostPath(ptr<const char>(arg(c, 0))).c_str()) == 0); }
+IMPORT(KERNEL32, RemoveDirectoryW) { std::string hp = hostPath(narrow(wstr(arg(c, 0)))); invalidateDirCache(hp); ret(c, rmdir(hp.c_str()) == 0); }
+IMPORT(KERNEL32, DeleteFileW) { std::string hp = hostPath(narrow(wstr(arg(c, 0)))); invalidateDirCache(hp); ret(c, unlink(hp.c_str()) == 0); }
+IMPORT(KERNEL32, DeleteFileA) { std::string hp = hostPath(ptr<const char>(arg(c, 0))); invalidateDirCache(hp); ret(c, unlink(hp.c_str()) == 0); }
 IMPORT(KERNEL32, MoveFileExW)
 {
 	std::string a = hostPath(narrow(wstr(arg(c, 0)))), b = hostPath(narrow(wstr(arg(c, 1))));
+	invalidateDirCache(a); invalidateDirCache(b);
 	ret(c, rename(a.c_str(), b.c_str()) == 0);
 }
 IMPORT(KERNEL32, CopyFileW)
@@ -334,15 +336,8 @@ IMPORT(KERNEL32, FindFirstFileExW)
 	auto* f = new Find();
 	f->dir = hostPath(dirWin);
 	f->pattern = lower(pattern);
-	if (DIR* d = opendir(f->dir.c_str()))
-	{
-		while (dirent* e = readdir(d))
-		{
-			std::string n = e->d_name;
-			if (winMatch(f->pattern, lower(n))) f->names.push_back(n);
-		}
-		closedir(d);
-	}
+	for (const std::string& n : listDir(f->dir)->names)
+		if (winMatch(f->pattern, lower(n))) f->names.push_back(n);
 	uint64_t n;
 	{ std::lock_guard<std::mutex> l(io.mu); n = io.finds++; io.lastFind = win; io.findUs += nowUs() - t0; }
 	if (n < 200 || n % 1000 == 0) log("find #%llu %s -> %zu", (unsigned long long)n, win.c_str(), f->names.size());
