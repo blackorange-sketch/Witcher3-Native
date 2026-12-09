@@ -589,9 +589,18 @@ IMPORT(KERNEL32, GetLocaleInfoW)
 // ---------------------------------------------------------------------------------------------------------------
 // startup information, command line, environment
 IMPORT(KERNEL32, GetStartupInfoW) { uint8_t* s = ptr<uint8_t>(arg(c, 0)); memset(s, 0, 104); *(uint32_t*)s = 104; }
-static std::u16string& cmdLine() { static std::u16string s = u"\"C:\\Witcher3\\bin\\x64\\witcher3.exe\""; return s; }
+static const std::string& cmdLineA()
+{
+	static std::string s = "\"C:\\Witcher3\\bin\\x64\\witcher3.exe\"" + (config.gameArgs.empty() ? std::string() : " " + config.gameArgs);
+	return s;
+}
+static std::u16string& cmdLine()
+{
+	static std::u16string s = [] { std::u16string w; for (char ch : cmdLineA()) w += (char16_t)(unsigned char)ch; return w; }();
+	return s;
+}
 IMPORT(KERNEL32, GetCommandLineW) { ret(c, (uint64_t)(uintptr_t)cmdLine().c_str()); }
-IMPORT(KERNEL32, GetCommandLineA) { static std::string s = "\"C:\\Witcher3\\bin\\x64\\witcher3.exe\""; ret(c, (uint64_t)(uintptr_t)s.c_str()); }
+IMPORT(KERNEL32, GetCommandLineA) { ret(c, (uint64_t)(uintptr_t)cmdLineA().c_str()); }
 IMPORT(KERNEL32, GetEnvironmentStringsW)
 {
 	static std::u16string env = std::u16string(u"USERNAME=Geralt") + u'\0' + u"USERPROFILE=C:\\Users\\Geralt" + u'\0' + u"TEMP=C:\\Temp" + u'\0' +

@@ -160,6 +160,13 @@ void prepareUserSettings()
 	std::string s = speech.count(lower(t)) ? speech.at(lower(t)) : pick(speech, ini.get("Localization", "SpeechLanguage"), lower(t));
 	// the game starts with the Requested* languages and writes TextLanguage/SpeechLanguage from them
 	if (!t.empty()) { ini.set("Localization", "TextLanguage", t); ini.set("Localization", "RequestedTextLanguage", t); config.gameLang = lower(t); }
+	// user.settings alone does not choose the language here (the game left its variables empty and took EN); its
+	// command line does: "-lang XX -speech XX" (upper case, as the game lists the languages it found)
+	{
+		auto up = [](std::string x) { for (auto& ch : x) ch = (char)toupper((unsigned char)ch); return x; };
+		if (!t.empty()) config.gameArgs += "-lang " + up(t);
+		if (!s.empty()) config.gameArgs += std::string(config.gameArgs.empty() ? "" : " ") + "-speech " + up(s);
+	}
 	if (!s.empty()) { ini.set("Localization", "SpeechLanguage", s); ini.set("Localization", "RequestedSpeechLanguage", s); }
 
 	int w, h;
@@ -180,6 +187,7 @@ void prepareUserSettings()
 		for (auto& s2 : ini.sections) if (lower(s2.name) == "localization") nl++;
 		if (nl > 1) log("user.settings: %d [Localization] sections", nl);
 	}
+	log("command line: %s", config.gameArgs.c_str());
 	log("user.settings: text %s, speech %s (installed text: %s), resolution %dx%d", t.c_str(), s.c_str(), have.c_str(), w, h);
 }
 }

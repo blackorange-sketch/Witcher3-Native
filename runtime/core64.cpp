@@ -153,6 +153,13 @@ std::shared_ptr<const DirList> listDir(const std::string& host)
 			d->byLower.emplace(lower(e->d_name), e->d_name);
 		}
 		closedir(h);
+		// NTFS lists a folder sorted (by the upper-cased names), and the game depends on it: with readdir's order
+		// "rupc.w3speech" came before "enpc.w3speech" and the game threw away the chosen language
+		auto upperName = [](const std::string& x) { std::string u = x; for (auto& ch : u) ch = (char)toupper((unsigned char)ch); return u; };
+		std::sort(d->names.begin(), d->names.end(), [&](const std::string& a, const std::string& b) {
+			std::string ua = upperName(a), ub = upperName(b);
+			return ua != ub ? ua < ub : a < b;
+		});
 	}
 	if (cacheable)
 	{
