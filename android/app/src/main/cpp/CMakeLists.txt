@@ -31,5 +31,7 @@ target_link_libraries(main SDL2 log android dl)
 if(ADRENOTOOLS_DIR)
   add_subdirectory(${ADRENOTOOLS_DIR} adrenotools)
   target_link_libraries(main adrenotools)
-  target_compile_definitions(main PRIVATE W3_ADRENOTOOLS=1)
+  # only where it is used: a definition on the whole target would change the flags of the generated code too
+  # (and miss the compiler cache for all of it)
+  set_source_files_properties(${RT}/d3d11_64.cpp PROPERTIES COMPILE_DEFINITIONS W3_ADRENOTOOLS=1)
 endif()
