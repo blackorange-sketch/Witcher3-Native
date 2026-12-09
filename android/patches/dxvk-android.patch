@@ -1,3 +1,33 @@
+diff --git a/src/dxvk/dxvk_presenter.cpp b/src/dxvk/dxvk_presenter.cpp
+index efb0e410..a685a506 100644
+--- a/src/dxvk/dxvk_presenter.cpp
++++ b/src/dxvk/dxvk_presenter.cpp
+@@ -109,6 +109,14 @@ namespace dxvk {
+         sync.acquire, VK_NULL_HANDLE, &m_imageIndex);
+     }
+ 
++#ifdef __ANDROID__
++    // Android: a landscape game on a phone held sideways gets SUBOPTIMAL on every frame (the surface's transform
++    // is not identity); the compositor rotates the image itself. Recreating the swap chain each frame halved the
++    // frame rate, so suboptimal counts as success here.
++    if (m_acquireStatus == VK_SUBOPTIMAL_KHR)
++      m_acquireStatus = VK_SUCCESS;
++#endif
++
+     // This is a normal occurence, but may be useful for
+     // debugging purposes in case WSI goes wrong somehow.
+     if (m_acquireStatus != VK_SUCCESS && m_swapchain)
+@@ -291,6 +299,10 @@ namespace dxvk {
+ 
+     VkResult status = m_vkd->vkQueuePresentKHR(
+       m_device->queues().graphics.queueHandle, &info);
++#ifdef __ANDROID__
++    if (status == VK_SUBOPTIMAL_KHR)
++      status = VK_SUCCESS;   // see acquireNextImage
++#endif
+ 
+     if (latencyFrameId)
+       setLatencyMarker(latencyFrameId, VK_LATENCY_MARKER_PRESENT_END_NV);
 diff --git a/src/vulkan/vulkan_loader.cpp b/src/vulkan/vulkan_loader.cpp
 index a9d8ffb9..d65af0de 100644
 --- a/src/vulkan/vulkan_loader.cpp
