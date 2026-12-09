@@ -56,6 +56,13 @@ IMPORT(OLE32, CoUninitialize) {}
 IMPORT(OLE32, CoCreateInstance)
 {
 	const uint32_t* g = ptr<const uint32_t>(arg(c, 0));
+	if (uint64_t o = g ? createDirectSound(g[0]) : 0)
+	{
+		log("CoCreateInstance({%08x-...}) -> DirectSound", g[0]);
+		guest::store<uint64_t>(arg(c, 4), o);
+		ret(c, 0);
+		return;
+	}
 	log("CoCreateInstance({%08x-...}) -> class not registered", g ? g[0] : 0);
 	if (arg(c, 4)) guest::store<uint64_t>(arg(c, 4), 0);
 	ret(c, 0x80040154u);
@@ -274,12 +281,6 @@ IMPORT(D3DCOMPILER_47, D3DCompile)
 	ret(c, 0x80004005u);
 }
 
-// ---- DSOUND (Scaleform video sound): no DirectSound device; the game's audio goes another way
-IMPORT_AS(DSOUND, DirectSoundCreate8, "#11")
-{
-	if (arg(c, 1)) guest::store<uint64_t>(arg(c, 1), 0);
-	ret(c, 0x88780078u);   // DSERR_NODRIVER
-}
 
 // ---- NVIDIA HBAO+ (GFSDK_SSAO): not available, the game falls back to its own SSAO
 IMPORT_IN(GFSDK_SSAO, "GFSDK_SSAO.win64.dll", CreateContext, "GFSDK_SSAO_CreateContext_D3D11")

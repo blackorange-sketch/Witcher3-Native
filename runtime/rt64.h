@@ -110,7 +110,8 @@ void unregisterThread(ThreadCtx* t);
 void startWatchdog();
 void dumpRecentImports(ThreadCtx& t);               // logs the thread's last import calls
 extern std::string (*watchExtra)();                      // extra text for each watchdog line (file I/O stats)
-bool setEventHandle(uint64_t h);                          // SetEvent for host code (overlapped I/O completion)
+bool setEventHandle(uint64_t h);
+uint64_t createDirectSound(uint32_t clsidData1);               // audio64.cpp: the DirectSound object for CLSID_DirectSound(8), else 0                          // SetEvent for host code (overlapped I/O completion)
 void setLastError(uint32_t e);
 uint32_t getLastError();
 uint64_t makeTeb(uint64_t stackLow, uint64_t stackHigh, uint32_t tid);

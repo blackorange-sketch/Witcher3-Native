@@ -13,7 +13,7 @@ endif()
 set(RUNTIME_SRC main_android.cpp
   ${RT}/core64.cpp ${RT}/dispatch64.cpp ${RT}/imports64.cpp ${RT}/loader64.cpp ${RT}/kernel32_64.cpp ${RT}/sync64.cpp
   ${RT}/files64.cpp ${RT}/misc64.cpp ${RT}/user32_64.cpp ${RT}/sse42.cpp ${RT}/hostcall64.cpp ${RT}/d3d11_64.cpp
-  ${RT}/wsi_sdl64.cpp ${RT}/settings64.cpp ${RT}/start64.cpp)
+  ${RT}/wsi_sdl64.cpp ${RT}/audio64.cpp ${RT}/settings64.cpp ${RT}/start64.cpp)
 file(GLOB LIFTED_SRC ${LIFTED_DIR}/lifted_*.cpp ${LIFTED_PHYSX_DIR}/lifted_*.cpp)
 
 add_library(SDL2 SHARED IMPORTED)
