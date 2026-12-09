@@ -14,17 +14,18 @@ static std::vector<ModuleTable>& tables() { static std::vector<ModuleTable> v; r
 
 bool liftedModule(const std::string& name) { for (auto& m : tables()) if (m.name == name) return true; return false; }
 
-LiftedFnPtr liftedAt(uint64_t addr)
+const LiftedEntry* liftedEntryAt(uint64_t addr)
 {
 	for (auto& m : tables())
 	{
 		if (addr < m.base || addr >= m.base + m.size) continue;
 		const LiftedEntry* e = m.t + m.n;
 		const LiftedEntry* it = std::lower_bound(m.t, e, addr, [](const LiftedEntry& x, uint64_t a) { return x.addr < a; });
-		return it != e && it->addr == addr ? it->fn : nullptr;
+		return it != e && it->addr == addr ? it : nullptr;
 	}
 	return nullptr;
 }
+LiftedFnPtr liftedAt(uint64_t addr) { const LiftedEntry* e = liftedEntryAt(addr); return e ? e->fn : nullptr; }
 }
 
 void w3_register_table(const char* module, uint64_t base, uint64_t size, const LiftedEntry* t, unsigned long n)
@@ -85,11 +86,10 @@ void call_target(CPU* c, uint64_t a)
 
 void call_target_ic(CPU* c, uint64_t a, ICache* ic)
 {
-	if (auto f = rt::liftedAt(a))
+	if (const LiftedEntry* e = rt::liftedEntryAt(a))
 	{
-		ic->addr.store(a, std::memory_order_relaxed);
-		ic->fn.store(f, std::memory_order_release);
-		f(c);
+		ic->e.store(e, std::memory_order_release);
+		e->fn(c);
 		return;
 	}
 	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }

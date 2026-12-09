@@ -45,10 +45,13 @@ using LiftedFn = void (*)(CPU*);
 void call_target(CPU* c, uint64_t guestAddr);
 struct LiftedEntry { uint64_t addr; LiftedFn fn; };
 // per call site inline cache: the last target address and its function
-struct ICache { std::atomic<uint64_t> addr{0}; std::atomic<LiftedFn> fn{nullptr}; };
+// The per-site cache of an indirect call holds ONE pointer to an immutable {address, function} entry of the lifted
+// table: an address and a function stored separately could be torn by two threads caching different targets
+// (a virtual call site), and a target would run another function.
+struct ICache { std::atomic<const LiftedEntry*> e{nullptr}; };
 void call_target_ic(CPU* c, uint64_t guestAddr, ICache* ic);
-#define ICALL(t_) do { static ICache ic_; uint64_t ta_ = (t_); LiftedFn f_ = ic_.fn.load(std::memory_order_acquire); \
-	if (f_ && ic_.addr.load(std::memory_order_relaxed) == ta_) f_(c); else call_target_ic(c, ta_, &ic_); } while (0)
+#define ICALL(t_) do { static ICache ic_; uint64_t ta_ = (t_); const LiftedEntry* e_ = ic_.e.load(std::memory_order_acquire); \
+	if (e_ && e_->addr == ta_) e_->fn(c); else call_target_ic(c, ta_, &ic_); } while (0)
 [[noreturn]] void unsupported(CPU* c, uint64_t va, const char* what);
 
 namespace guest

@@ -67,7 +67,8 @@ template <class T> inline T* ptr(uint64_t a) { return (T*)(uintptr_t)a; }
 
 // ---- calls into guest code from the host (callbacks, thread entries, TLS callbacks)
 using LiftedFnPtr = void (*)(CPU*);
-LiftedFnPtr liftedAt(uint64_t addr);    // nullptr when the address is no lifted function
+LiftedFnPtr liftedAt(uint64_t addr);
+const LiftedEntry* liftedEntryAt(uint64_t addr);   // the table entry (stable address), nullptr when none    // nullptr when the address is no lifted function
 uint64_t guestCall(CPU* c, uint64_t fn, std::initializer_list<uint64_t> args);
 
 // ---- strings
