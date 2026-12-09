@@ -295,6 +295,17 @@ IMPORT(KERNEL32, VirtualQuery)
 // first field (CRITICAL_SECTION.DebugInfo, SRWLOCK.Ptr, CONDITION_VARIABLE.Ptr), created on first use
 template <class T> static T* hostObj(uint64_t a)
 {
+	// The game has critical sections at 4-byte aligned addresses (packed structures): an 8-byte atomic there faults
+	// on ARM64 (SIGBUS). Those are kept in a host-side table instead of in the guest structure.
+	if (a & 7)
+	{
+		static std::mutex mu;
+		static std::map<uint64_t, void*> objs;
+		std::lock_guard<std::mutex> l(mu);
+		void*& o = objs[a];
+		if (!o) o = new T();
+		return (T*)o;
+	}
 	std::atomic<uint64_t>* slot = (std::atomic<uint64_t>*)(uintptr_t)a;
 	uint64_t v = slot->load(std::memory_order_acquire);
 	if (v && v != ~0ull) return (T*)(uintptr_t)v;
