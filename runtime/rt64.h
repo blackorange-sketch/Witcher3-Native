@@ -25,6 +25,8 @@ struct Config
 	std::string nativeLibDir;               // Android: the app's native library folder (adrenotools hooks)
 	std::string vkDriver;                   // Android: a Vulkan driver to load instead of the system one (Turnip), full path
 	std::string locale;                     // the device language (ISO 639-1, e.g. "ru"): picks the game's text/speech language
+	bool skipVideos = true;                 // .usm videos (CRI Sofdec) are reported missing: their decoder crashes for now (W3_VIDEOS=1 plays them)
+	std::string gameLang = "en";            // the text language chosen for the game (lower case): what Windows locale calls report
 };
 void prepareUserSettings();                  // user.settings: language from the installed files, resolution = the screen
 

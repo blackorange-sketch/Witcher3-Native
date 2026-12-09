@@ -532,26 +532,56 @@ IMPORT(KERNEL32, CompareStringW)
 }
 IMPORT(KERNEL32, lstrcmpW) { const char16_t* a = wstr(arg(c, 0)); const char16_t* b = wstr(arg(c, 1)); ret(c, (uint64_t)(int64_t)wcmp(a, wlen(a), b, wlen(b), false)); }
 IMPORT(KERNEL32, lstrcmpA) { ret(c, (uint64_t)(int64_t)strcmp(ptr<const char>(arg(c, 0)), ptr<const char>(arg(c, 1)))); }
-IMPORT(KERNEL32, GetUserDefaultLCID) { ret(c, 0x409); }
-IMPORT(KERNEL32, GetUserDefaultLocaleName) { ret(c, putW(arg(c, 0), (uint32_t)arg(c, 1), u"en-US") + 1); }
+// The Windows locale follows the game's text language (the game may derive its language from it)
+namespace
+{
+struct Loc { const char* code; uint32_t lcid; const char16_t *name, *lang, *country, *iso, *ctry; };
+const Loc locs[] = {
+	{"en", 0x0409, u"en-US", u"English", u"United States", u"en", u"US"}, {"ru", 0x0419, u"ru-RU", u"Russian", u"Russia", u"ru", u"RU"},
+	{"pl", 0x0415, u"pl-PL", u"Polish", u"Poland", u"pl", u"PL"}, {"de", 0x0407, u"de-DE", u"German", u"Germany", u"de", u"DE"},
+	{"fr", 0x040c, u"fr-FR", u"French", u"France", u"fr", u"FR"}, {"it", 0x0410, u"it-IT", u"Italian", u"Italy", u"it", u"IT"},
+	{"es", 0x0c0a, u"es-ES", u"Spanish", u"Spain", u"es", u"ES"}, {"esmx", 0x080a, u"es-MX", u"Spanish", u"Mexico", u"es", u"MX"},
+	{"cz", 0x0405, u"cs-CZ", u"Czech", u"Czech Republic", u"cs", u"CZ"}, {"hu", 0x040e, u"hu-HU", u"Hungarian", u"Hungary", u"hu", u"HU"},
+	{"jp", 0x0411, u"ja-JP", u"Japanese", u"Japan", u"ja", u"JP"}, {"kr", 0x0412, u"ko-KR", u"Korean", u"Korea", u"ko", u"KR"},
+	{"zh", 0x0804, u"zh-CN", u"Chinese", u"China", u"zh", u"CN"}, {"tr", 0x041f, u"tr-TR", u"Turkish", u"Turkey", u"tr", u"TR"},
+	{"br", 0x0416, u"pt-BR", u"Portuguese", u"Brazil", u"pt", u"BR"}, {"ar", 0x0401, u"ar-SA", u"Arabic", u"Saudi Arabia", u"ar", u"SA"},
+};
+const Loc& curLoc()
+{
+	for (auto& l : locs) if (config.gameLang == l.code) return l;
+	return locs[0];
+}
+}
+IMPORT(KERNEL32, GetUserDefaultLCID) { ret(c, curLoc().lcid); }
+IMPORT(KERNEL32, GetUserDefaultLocaleName)
+{
+	static std::atomic<int> n{0};
+	if (n++ < 3) log("GetUserDefaultLocaleName -> %s", narrow(curLoc().name).c_str());
+	ret(c, putW(arg(c, 0), (uint32_t)arg(c, 1), curLoc().name) + 1);
+}
 IMPORT(KERNEL32, IsValidLocale) { ret(c, 1); }
 IMPORT(KERNEL32, EnumSystemLocalesW) { ret(c, 1); }
 IMPORT(KERNEL32, GetLocaleInfoW)
 {
 	uint32_t type = (uint32_t)arg(c, 1) & 0xffff;
+	const Loc& l = curLoc();
 	std::u16string v;
 	switch (type)
 	{
-	case 0x1001: v = u"English"; break;          // LOCALE_SENGLANGUAGE
-	case 0x1002: v = u"United States"; break;
-	case 0x59: v = u"en"; break;                  // LOCALE_SISO639LANGNAME
-	case 0x5a: v = u"US"; break;                  // LOCALE_SISO3166CTRYNAME
+	case 0x1001: v = l.lang; break;               // LOCALE_SENGLANGUAGE
+	case 0x1002: v = l.country; break;            // LOCALE_SENGCOUNTRY
+	case 0x59: v = l.iso; break;                  // LOCALE_SISO639LANGNAME
+	case 0x5a: v = l.ctry; break;                 // LOCALE_SISO3166CTRYNAME
+	case 0x5c: v = l.name; break;                 // LOCALE_SNAME
+	case 0x01: { char b[8]; snprintf(b, sizeof b, "%04x", l.lcid); for (char* p = b; *p; p++) v += (char16_t)*p; break; }   // LOCALE_ILANGUAGE
 	case 0x0e: v = u"."; break;                   // decimal separator
 	case 0x0f: v = u","; break;                   // thousands
-	case 0x1004: v = u"1252"; break;              // ANSI code page
-	case 0x0b: v = u"437"; break;
+	case 0x1004: v = l.lcid == 0x0419 ? u"1251" : u"1252"; break;   // ANSI code page
+	case 0x0b: v = l.lcid == 0x0419 ? u"866" : u"437"; break;
 	default: v = u""; break;
 	}
+	static std::atomic<int> logged{0};
+	if (logged++ < 20) log("GetLocaleInfo(%x, %x) -> %s", (unsigned)arg(c, 0), type, narrow(v.c_str()).c_str());
 	if (!arg(c, 3)) { ret(c, v.size() + 1); return; }
 	ret(c, putW(arg(c, 2), (uint32_t)arg(c, 3), v) + 1);
 }

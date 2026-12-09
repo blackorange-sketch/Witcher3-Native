@@ -26,6 +26,14 @@ void onFault(int sig, siginfo_t* si, void* uc)
 {
 	uintptr_t pc = ((ucontext_t*)uc)->uc_mcontext.pc;
 	rt::log("FATAL: signal %d at address %p, pc %p (thread %u)", sig, si->si_addr, (void*)pc, rt::thisThread().tid);
+	{
+		auto& m = ((ucontext_t*)uc)->uc_mcontext;   // the lifted code keeps guest registers in host registers: they help to tell what the pointer was
+		for (int i = 0; i < 30; i += 3)
+			rt::log("  x%-2d %016llx  x%-2d %016llx  x%-2d %016llx", i, (unsigned long long)m.regs[i], i + 1, (unsigned long long)m.regs[i + 1],
+				i + 2, (unsigned long long)m.regs[i + 2]);
+		rt::log("  sp  %016llx", (unsigned long long)m.sp);
+	}
+	rt::dumpRecentImports(rt::thisThread());
 	void* frames[40];
 	BtState st{frames, frames + 40};
 	frames[0] = (void*)pc;

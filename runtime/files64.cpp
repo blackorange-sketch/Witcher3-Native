@@ -1,5 +1,6 @@
 // Files, directories and file mappings. Guest paths (C:\Witcher3\...) are mapped to host paths by rt::hostPath.
 #include <dirent.h>
+#include <strings.h>
 #include <fcntl.h>
 #include <fnmatch.h>
 #include <sys/mman.h>
@@ -84,6 +85,12 @@ void mkdirs(const std::string& p)
 void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp, uint32_t attrs)
 {
 	uint64_t t0 = nowUs();
+	if (config.skipVideos && win.size() > 4 && strcasecmp(win.c_str() + win.size() - 4, ".usm") == 0 && !(access & 0x40000000))
+	{
+		static std::atomic<int> n{0};
+		if (n++ < 10) log("CreateFile %s: video skipped", win.c_str());
+		setLastError(2); ret(c, (uint64_t)-1); return;   // ERROR_FILE_NOT_FOUND, INVALID_HANDLE_VALUE
+	}
 	std::string hp = hostPath(win);
 	int flags = (access & 0x40000000) ? ((access & 0x80000000) ? O_RDWR : O_WRONLY) : O_RDONLY;   // GENERIC_WRITE / READ
 	switch (disp)

@@ -27,6 +27,7 @@ int runGame()
 static int runGameOnThisThread()
 {
 	config.exePath = hostPath("C:\\Witcher3\\bin\\x64\\witcher3.exe");   // case-insensitive
+	if (const char* v = getenv("W3_VIDEOS")) config.skipVideos = v[0] != '1';
 	prepareUserSettings();
 	imports::init();
 	if (!loadImage(config.exePath)) return 1;

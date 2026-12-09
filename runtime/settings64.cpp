@@ -130,7 +130,7 @@ void prepareUserSettings()
 	std::string loc = lower(config.locale.substr(0, 2));
 	std::string t = pick(text, ini.get("Localization", "TextLanguage"), loc);
 	std::string s = pick(speech, ini.get("Localization", "SpeechLanguage"), lower(t));
-	if (!t.empty()) ini.set("Localization", "TextLanguage", t);
+	if (!t.empty()) { ini.set("Localization", "TextLanguage", t); config.gameLang = lower(t); }
 	if (!s.empty()) ini.set("Localization", "SpeechLanguage", s);
 
 	int w, h;
