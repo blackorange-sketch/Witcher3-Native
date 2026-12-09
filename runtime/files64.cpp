@@ -91,6 +91,8 @@ void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp)
 		return;
 	}
 	auto* f = new File(); f->fd = fd; f->path = hp;
+	static std::atomic<int> logged{0};
+	if (logged++ < 300) log("open %s", win.c_str());   // the first files the game opens (start-up progress)
 	setLastError(existed && (disp == 2 || disp == 4) ? 183 : 0);
 	ret(c, newHandle(f));
 }

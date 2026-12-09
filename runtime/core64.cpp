@@ -4,8 +4,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <map>
 #include <mutex>
+#include <thread>
 
 #include "rt64.h"
 
@@ -176,6 +178,33 @@ bool closeHandle(uint64_t h)
 // ---- threads
 static thread_local ThreadCtx tctx;
 ThreadCtx& thisThread() { return tctx; }
+
+// every 10 s: each guest thread's import calls and the last import it called (hangs and slow loading show up here)
+static std::mutex thrMu;
+static std::vector<ThreadCtx*> threads;
+void registerThread(ThreadCtx* t) { std::lock_guard<std::mutex> l(thrMu); threads.push_back(t); }
+void unregisterThread(ThreadCtx* t) { std::lock_guard<std::mutex> l(thrMu); threads.erase(std::remove(threads.begin(), threads.end(), t), threads.end()); }
+void startWatchdog()
+{
+	std::thread([] {
+		std::map<ThreadCtx*, uint64_t> prev;
+		for (;;)
+		{
+			sleep(10);
+			std::string line;
+			std::lock_guard<std::mutex> l(thrMu);
+			for (ThreadCtx* t : threads)
+			{
+				uint64_t n = t->importCalls.load(std::memory_order_relaxed);
+				char b[160];
+				snprintf(b, sizeof b, " t%u:%llu(+%llu) %s;", t->tid, (unsigned long long)n, (unsigned long long)(n - prev[t]), t->lastImport);
+				line += b;
+				prev[t] = n;
+			}
+			log("[watch]%s", line.c_str());
+		}
+	}).detach();
+}
 static std::atomic<uint32_t> tidCounter{0x1000};
 uint32_t newTid() { return tidCounter += 4; }
 

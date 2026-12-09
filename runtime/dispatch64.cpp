@@ -39,6 +39,11 @@ namespace rt
 static void callImport(CPU* c, imports::Entry* en)
 {
 	en->calls++;
+	{
+		ThreadCtx& t = thisThread();
+		t.lastImport = en->name.c_str();
+		t.importCalls.fetch_add(1, std::memory_order_relaxed);
+	}
 	imports::Entry* prev = imports::current;
 	imports::current = en;
 	if (config.traceImports) log("[imp] %s!%s(%llx, %llx, %llx, %llx)", en->dll.c_str(), en->name.c_str(),

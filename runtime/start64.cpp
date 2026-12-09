@@ -39,6 +39,8 @@ static int runGameOnThisThread()
 	t.teb = makeTeb(t.stackLow, t.stackHigh, t.tid);
 	c->gsbase = t.teb;
 	c->r[RSP] = t.stackHigh - 0x100;
+	registerThread(&t);
+	startWatchdog();
 	log("main thread: stack %llx-%llx, TEB %llx; entry %llx", (unsigned long long)t.stackLow, (unsigned long long)t.stackHigh,
 		(unsigned long long)t.teb, (unsigned long long)image.entry);
 	initModules(c);

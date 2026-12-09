@@ -164,6 +164,7 @@ static void threadMain(Thread* t, size_t stackSize)
 	ThreadCtx& ctx = thisThread();
 	ctx.cpu = cpu; ctx.tid = t->tid; ctx.stackLow = low; ctx.stackHigh = high;
 	ctx.teb = makeTeb(low, high, t->tid);
+	registerThread(&ctx);
 	cpu->gsbase = ctx.teb;
 	cpu->r[RSP] = high - 0x100;
 	runTlsCallbacks(cpu, 2);   // DLL_THREAD_ATTACH
@@ -184,6 +185,7 @@ static void threadEntry(Thread* t, size_t stackSize)
 		{ std::lock_guard<std::mutex> l(waitMu); t->exitCode = e.code; t->done = true; }
 		signalAll();
 	}
+	unregisterThread(&thisThread());
 }
 IMPORT(KERNEL32, CreateThread)
 {
