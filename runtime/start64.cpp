@@ -26,7 +26,7 @@ int runGame()
 
 static int runGameOnThisThread()
 {
-	config.exePath = config.gameRoot + "/bin/x64/witcher3.exe";
+	config.exePath = hostPath("C:\\Witcher3\\bin\\x64\\witcher3.exe");   // case-insensitive
 	imports::init();
 	if (!loadImage(config.exePath)) return 1;
 

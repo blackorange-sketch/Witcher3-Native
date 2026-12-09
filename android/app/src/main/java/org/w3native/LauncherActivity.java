@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.widget.Button;
@@ -15,11 +16,15 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 
-// Picks the game folder (the one with bin/x64/witcher3.exe and content/) and starts the game.
+// Finds the game folder (the one with bin/x64/witcher3.exe), lets the user pick another, and starts the game.
 public class LauncherActivity extends Activity {
+    private static final int PICK_FOLDER = 1;
     private EditText path;
     private TextView status;
+    private boolean scanned;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -38,12 +43,23 @@ public class LauncherActivity extends Activity {
         l.addView(hint);
         path = new EditText(this);
         path.setSingleLine(true);
-        path.setText(prefs.getString("game", Environment.getExternalStorageDirectory().getPath() + "/Witcher3"));
+        path.setText(prefs.getString("game", ""));
         l.addView(path);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Button browse = new Button(this);
+        browse.setText("Choose folder");
+        browse.setOnClickListener(v -> pickFolder());
+        row.addView(browse, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        Button find = new Button(this);
+        find.setText("Search");
+        find.setOnClickListener(v -> scan(true));
+        row.addView(find, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         Button start = new Button(this);
         start.setText("Start");
         start.setOnClickListener(v -> start());
-        l.addView(start);
+        row.addView(start, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        l.addView(row);
         status = new TextView(this);
         l.addView(status);
         setContentView(l);
@@ -59,17 +75,97 @@ public class LauncherActivity extends Activity {
             } catch (Exception e) {
                 startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             }
+            return;
         }
+        // the saved folder is gone (or there is none yet): look for the game once
+        if (!scanned && findChild(new File(path.getText().toString().trim()), "bin/x64/witcher3.exe") == null) scan(false);
+    }
+
+    // ---- case-insensitive lookups (folders unpacked from the installer may differ in case)
+    static File findChild(File dir, String rel) {
+        File cur = dir;
+        for (String part : rel.split("/")) {
+            if (cur == null || !cur.isDirectory()) return null;
+            File exact = new File(cur, part);
+            if (exact.exists()) { cur = exact; continue; }
+            File found = null;
+            String[] names = cur.list();
+            if (names != null) for (String n : names) if (n.equalsIgnoreCase(part)) { found = new File(cur, n); break; }
+            cur = found;
+        }
+        return cur != null && cur.exists() ? cur : null;
+    }
+
+    // game folders under the storage roots, a few levels deep (Download/<app>/<game> and the like)
+    private void search(File dir, int depth, List<File> out) {
+        if (out.size() >= 8 || dir == null || !dir.isDirectory()) return;
+        if (findChild(dir, "bin/x64/witcher3.exe") != null) { out.add(dir); return; }
+        if (depth == 0) return;
+        File[] kids = dir.listFiles();
+        if (kids == null) return;
+        for (File k : kids) {
+            String n = k.getName();
+            if (!k.isDirectory() || n.startsWith(".") || n.equals("Android") || n.equalsIgnoreCase("DCIM")) continue;
+            search(k, depth - 1, out);
+        }
+    }
+
+    private void scan(boolean verbose) {
+        scanned = true;
+        status.setText("Searching for the game...");
+        new Thread(() -> {
+            List<File> found = new ArrayList<>();
+            List<File> roots = new ArrayList<>();
+            roots.add(Environment.getExternalStorageDirectory());
+            File storage = new File("/storage");
+            File[] vols = storage.listFiles();
+            if (vols != null) for (File v : vols) if (!v.getName().equals("emulated") && !v.getName().equals("self") && v.canRead()) roots.add(v);
+            for (File r : roots) search(r, 4, found);
+            runOnUiThread(() -> {
+                if (found.isEmpty()) {
+                    status.setText("The game was not found. Choose its folder (the one with bin and content).");
+                    return;
+                }
+                path.setText(found.get(0).getPath());
+                StringBuilder s = new StringBuilder("Found: " + found.get(0).getPath());
+                for (int i = 1; i < found.size(); i++) s.append("\nalso: ").append(found.get(i).getPath());
+                status.setText(s.toString());
+            });
+        }).start();
+    }
+
+    private void pickFolder() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        try {
+            startActivityForResult(i, PICK_FOLDER);
+        } catch (Exception e) {
+            status.setText("No folder picker on this device: type the path.");
+        }
+    }
+
+    // a tree URI of the system picker -> a file path ("primary:Witcher 3" -> /storage/emulated/0/Witcher 3)
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_FOLDER || result != RESULT_OK || data == null || data.getData() == null) return;
+        String doc = DocumentsContract.getTreeDocumentId(data.getData());
+        int colon = doc.indexOf(':');
+        String vol = colon >= 0 ? doc.substring(0, colon) : doc, rel = colon >= 0 ? doc.substring(colon + 1) : "";
+        String base = vol.equalsIgnoreCase("primary") ? Environment.getExternalStorageDirectory().getPath() : "/storage/" + vol;
+        String p = rel.isEmpty() ? base : base + "/" + rel;
+        path.setText(p);
+        status.setText(findChild(new File(p), "bin/x64/witcher3.exe") != null ? "Game found in " + p : "bin/x64/witcher3.exe is not in " + p);
     }
 
     private void start() {
         String game = path.getText().toString().trim();
         while (game.endsWith("/")) game = game.substring(0, game.length() - 1);
-        if (!new File(game, "bin/x64/witcher3.exe").isFile()) {
+        File dir = new File(game);
+        if (findChild(dir, "bin/x64/witcher3.exe") == null) {
             status.setText("bin/x64/witcher3.exe not found in " + game);
             return;
         }
-        if (!new File(game, "bin/x64/PhysX3Common_x64.dll").isFile()) {
+        if (findChild(dir, "bin/x64/PhysX3Common_x64.dll") == null) {
             status.setText("bin/x64/PhysX3Common_x64.dll not found in " + game);
             return;
         }
