@@ -197,7 +197,16 @@ IMPORT(KERNEL32, CreateThread)
 	if (arg(c, 5)) guest::store<uint32_t>(arg(c, 5), t->tid);
 	uint64_t h = newHandle(t);
 	if (flags & 4) log("CreateThread with CREATE_SUSPENDED: started at once");
-	std::thread(threadEntry, t, stack).detach();
+	// the host stack holds the lifted functions' C frames (large at -O2): far more than the default (1 MB on Android)
+	struct Start { Thread* t; size_t stack; };
+	auto* st = new Start{t, stack};
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, 64u << 20);
+	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	pthread_t th;
+	pthread_create(&th, &attr, [](void* p) -> void* { auto* s = (Start*)p; threadEntry(s->t, s->stack); delete s; return nullptr; }, st);
+	pthread_attr_destroy(&attr);
 	ret(c, h);
 }
 IMPORT(KERNEL32, ExitThread) { throw ThreadExit{(uint32_t)arg(c, 0)}; }

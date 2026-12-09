@@ -3,9 +3,28 @@
 #include "imports64.h"
 #include "rt64.h"
 
+#include <pthread.h>
+
 namespace rt
 {
+static int runGameOnThisThread();
+
+// The game's main thread runs on a host thread with a large stack: the lifted functions' C frames are big, and the
+// calling thread (SDL's on Android) has a small one.
 int runGame()
+{
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, 256u << 20);
+	pthread_t th;
+	static int result = 0;
+	pthread_create(&th, &attr, [](void*) -> void* { result = runGameOnThisThread(); return nullptr; }, nullptr);
+	pthread_attr_destroy(&attr);
+	pthread_join(th, nullptr);
+	return result;
+}
+
+static int runGameOnThisThread()
 {
 	config.exePath = config.gameRoot + "/bin/x64/witcher3.exe";
 	imports::init();
