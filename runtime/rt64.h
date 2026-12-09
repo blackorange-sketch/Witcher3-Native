@@ -22,6 +22,7 @@ struct Config
 	bool traceImports = false;              // log every import call
 };
 extern Config config;
+extern FILE* logFile;                    // log copy (Android: w3.log in the data folder)
 
 void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 [[noreturn]] void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -88,6 +89,7 @@ struct Image
 };
 extern Image image;
 bool loadImage(const std::string& path);
+int runGame();                                          // start64.cpp: load and run witcher3.exe from config.gameRoot
 void initModules(CPU* c);                                // DllMain of the lifted DLLs
 uint64_t moduleBase(const std::string& name);            // lifted DLL by file name, 0 if none
 uint64_t moduleExport(uint64_t base, const std::string& name);

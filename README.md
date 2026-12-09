@@ -20,3 +20,9 @@ Both need `pip install pefile capstone`.
 ## License
 
 GPL-3.0, see [LICENSE](LICENSE).
+
+## Android
+
+`android/` is the app: a launcher (pick the game folder) and the game activity (SDL2 hosts the surface, DXVK renders
+through Vulkan). `.github/workflows/android.yml` lifts the game, builds SDL2 and DXVK for Android and the APK; the
+result is the `nightly` pre-release. Log: `<game folder>/w3native/w3.log`.

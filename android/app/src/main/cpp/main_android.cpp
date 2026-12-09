@@ -1,0 +1,65 @@
+// Android entry point: SDLActivity (GameActivity) calls SDL_main on its own thread with the game folder as argument.
+#include <SDL2/SDL_main.h>
+#include <dlfcn.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <ucontext.h>
+#include <unistd.h>
+#include <unwind.h>
+
+#include "rt64.h"
+
+namespace
+{
+struct BtState { void** cur; void** end; };
+_Unwind_Reason_Code unwindCb(_Unwind_Context* ctx, void* arg)
+{
+	auto* s = (BtState*)arg;
+	uintptr_t pc = _Unwind_GetIP(ctx);
+	if (pc) { if (s->cur == s->end) return _URC_END_OF_STACK; *s->cur++ = (void*)pc; }
+	return _URC_NO_REASON;
+}
+
+// a fault: the address, the faulting pc and the host frames as library+offset (lifted functions are f_<address>)
+void onFault(int sig, siginfo_t* si, void* uc)
+{
+	uintptr_t pc = ((ucontext_t*)uc)->uc_mcontext.pc;
+	rt::log("FATAL: signal %d at address %p, pc %p (thread %u)", sig, si->si_addr, (void*)pc, rt::thisThread().tid);
+	void* frames[40];
+	BtState st{frames, frames + 40};
+	frames[0] = (void*)pc;
+	st.cur = frames + 1;
+	_Unwind_Backtrace(unwindCb, &st);
+	for (void** f = frames; f < st.cur; f++)
+	{
+		Dl_info info{};
+		if (dladdr(*f, &info) && info.dli_fname)
+			rt::log("  #%d %s+%lx %s", (int)(f - frames), strrchr(info.dli_fname, '/') ? strrchr(info.dli_fname, '/') + 1 : info.dli_fname,
+				(unsigned long)((uintptr_t)*f - (uintptr_t)info.dli_fbase), info.dli_sname ? info.dli_sname : "");
+		else rt::log("  #%d %p", (int)(f - frames), *f);
+	}
+	_exit(71);
+}
+}
+
+extern "C" int SDL_main(int argc, char** argv)
+{
+	struct sigaction sa{};
+	sa.sa_sigaction = onFault;
+	sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+	static char altstack[1 << 16];
+	stack_t ss{altstack, 0, sizeof altstack};
+	sigaltstack(&ss, nullptr);
+	for (int s : {SIGSEGV, SIGBUS, SIGILL, SIGFPE}) sigaction(s, &sa, nullptr);
+
+	rt::config.gameRoot = argc > 1 ? argv[1] : "/sdcard/Witcher3";
+	rt::config.dataRoot = argc > 2 ? argv[2] : rt::config.gameRoot + "/w3native";
+	mkdir(rt::config.dataRoot.c_str(), 0755);
+	rt::logFile = fopen((rt::config.dataRoot + "/w3.log").c_str(), "w");
+	// DXVK: its log and caches next to ours
+	setenv("DXVK_LOG_PATH", rt::config.dataRoot.c_str(), 1);
+	setenv("DXVK_STATE_CACHE_PATH", rt::config.dataRoot.c_str(), 1);
+	setenv("DXVK_LOG_LEVEL", "info", 0);
+	rt::log("Witcher 3 Native: game %s, data %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str());
+	return rt::runGame();
+}

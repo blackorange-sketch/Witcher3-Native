@@ -1,0 +1,166 @@
+name: Android APK
+
+# Every push to main (or a manual run) builds the APK: the user's witcher3.exe and PhysX3Common_x64.dll are lifted
+# (from the PRIVATE repo blackorange-sketch/ra3-private, release "witcher3-binary", with the GAME_REPO_TOKEN secret),
+# DXVK and SDL2 are built for Android, and everything goes into one app. The result is the 'nightly' pre-release.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['runtime/**', 'tools/**', 'android/**', '.github/workflows/android.yml']
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  DXVK_COMMIT: 4e89ac3885be2362e8a4b5721487e63050b15d38   # v3.2.1+1, the version tested on the development host
+  SDL2_VERSION: 2.30.10
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - name: Accept Android licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+
+      - name: Host tools
+        run: |
+          for i in 1 2 3; do sudo apt-get install -y ninja-build meson glslang-tools ccache >/dev/null && break; sleep 15; sudo apt-get update >/dev/null || true; done
+          meson --version; glslangValidator --version | head -1
+          echo "NDK=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
+          basename "$ANDROID_NDK_LATEST_HOME"
+
+      # ---- the game code
+      - name: Fetch witcher3.exe and PhysX3Common_x64.dll
+        env: { GH_TOKEN: '${{ secrets.GAME_REPO_TOKEN }}' }
+        run: |
+          mkdir -p game
+          gh release download witcher3-binary -R blackorange-sketch/ra3-private -p witcher3.exe -D game
+          gh release download witcher3-binary -R blackorange-sketch/ra3-private -p PhysX3Common_x64.dll -D game
+          sha256sum game/*
+      - name: Build Capstone and the lifter
+        run: |
+          git clone -q https://github.com/capstone-engine/capstone
+          git -C capstone checkout -q 04fd70b5456c20fc27d1f2b62d6ed0820fc6b081
+          cmake -S capstone -B capstone/b -G Ninja -DCMAKE_BUILD_TYPE=Release -DCAPSTONE_ARCHITECTURE_DEFAULT=OFF -DCAPSTONE_X86_SUPPORT=ON -DCAPSTONE_BUILD_SHARED_LIBS=OFF -DCAPSTONE_BUILD_CSTOOL=OFF -DCAPSTONE_BUILD_CSTEST=OFF -DCAPSTONE_BUILD_LEGACY_TESTS=OFF >/dev/null
+          ninja -C capstone/b >/dev/null
+          g++ -O2 -std=c++17 -Icapstone/include tools/lift64.cpp tools/lift64_pe.cpp capstone/b/libcapstone.a -o lift64_pe
+      - name: Lift
+        run: |
+          mkdir -p lifted lifted_physx
+          ./lift64_pe game/witcher3.exe --emit-dir lifted | tee lift-stats.txt
+          ./lift64_pe game/PhysX3Common_x64.dll --emit-dir lifted_physx | tee -a lift-stats.txt
+          du -sh lifted lifted_physx
+
+      # ---- SDL2 and DXVK for Android (cached: they change only with their versions)
+      - uses: actions/cache@v4
+        id: deps
+        with:
+          path: deps
+          key: deps-${{ env.SDL2_VERSION }}-${{ env.DXVK_COMMIT }}-v1
+      - name: SDL2 for Android
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          curl -sSL -o sdl2.tgz https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VERSION/SDL2-$SDL2_VERSION.tar.gz
+          tar xzf sdl2.tgz
+          cmake -S SDL2-$SDL2_VERSION -B sdl2-build -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-29 -DCMAKE_BUILD_TYPE=Release -DSDL_STATIC=OFF -DSDL_SHARED=ON -DSDL_TEST=OFF -DCMAKE_INSTALL_PREFIX=$PWD/deps/sdl2 >/dev/null
+          ninja -C sdl2-build install >/dev/null
+          ls deps/sdl2/lib
+      - name: DXVK for Android
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --recursive https://github.com/doitsujin/dxvk dxvk-src
+          git -C dxvk-src checkout -q $DXVK_COMMIT && git -C dxvk-src submodule update -q --init --recursive
+          TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+          cat > android.cross <<CROSS
+          [binaries]
+          c = '$TC/aarch64-linux-android29-clang'
+          cpp = '$TC/aarch64-linux-android29-clang++'
+          ar = '$TC/llvm-ar'
+          strip = '$TC/llvm-strip'
+          pkg-config = 'pkg-config'
+          [properties]
+          pkg_config_libdir = '$PWD/deps/sdl2/lib/pkgconfig'
+          [host_machine]
+          system = 'android'
+          cpu_family = 'aarch64'
+          cpu = 'armv8'
+          endian = 'little'
+          CROSS
+          sed -i 's/^          //' android.cross
+          meson setup dxvk-build dxvk-src --cross-file android.cross --buildtype=release -Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false \
+            -Dnative_sdl2=enabled -Dnative_glfw=disabled -Dnative_sdl3=disabled -Dnative_wayland=disabled -Dnative_xcb=disabled >/dev/null
+          ninja -C dxvk-build >/dev/null
+          mkdir -p deps/dxvk
+          $TC/llvm-strip -o deps/dxvk/libdxvk_dxgi.so dxvk-build/src/dxgi/libdxvk_dxgi.so
+          $TC/llvm-strip -o deps/dxvk/libdxvk_d3d11.so dxvk-build/src/d3d11/libdxvk_d3d11.so
+          ls -la deps/dxvk
+      - name: Native libraries for the APK
+        run: |
+          mkdir -p jnilibs/arm64-v8a
+          cp deps/sdl2/lib/libSDL2.so deps/dxvk/libdxvk_dxgi.so deps/dxvk/libdxvk_d3d11.so jnilibs/arm64-v8a/
+          ls -la jnilibs/arm64-v8a
+
+      # ---- the app (the generated code is ~1.2 GB of C: ccache keeps rebuilds after runtime-only changes short)
+      - uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ github.sha }}
+          restore-keys: ccache-
+      - name: Build APK
+        working-directory: android
+        env:
+          CCACHE_NODIRECT: '1'
+          CCACHE_COMPILERCHECK: 'string:ndk'
+          CCACHE_MAXSIZE: 4G
+        run: |
+          export CCACHE_DIR=$HOME/.ccache
+          set -o pipefail
+          gradle assembleRelease -PversionName=nightly -PversionCode=${{ github.run_number }} \
+            -PliftedDir=${{ github.workspace }}/lifted -PliftedPhysxDir=${{ github.workspace }}/lifted_physx \
+            -Psdl2Dir=${{ github.workspace }}/deps/sdl2 -PjniLibsDir=${{ github.workspace }}/jnilibs -PuseCcache=1 --no-daemon 2>&1 | tee ../gradle.log | grep -vE '^\s*$|C/C\+\+: (Building|\[)' | tail -200
+          cp app/build/outputs/apk/release/app-release.apk ../witcher3-native.apk
+          ls -la ../witcher3-native.apk
+          ccache -s | head -8
+
+      # Build logs readable without a GitHub login: on failure the end of the log goes to the ci-logs branch
+      - name: Publish the failure log
+        if: failure()
+        run: |
+          git config user.name ci; git config user.email ci@users.noreply.github.com
+          mkdir -p /tmp/logs && (tail -c 400000 gradle.log 2>/dev/null || echo "no gradle log") > /tmp/logs/android-build.log
+          git checkout --orphan ci-logs-tmp && git rm -rfq . && cp /tmp/logs/android-build.log . && git add android-build.log
+          git commit -qm "android build log ${GITHUB_SHA::7}" && git push -f origin HEAD:ci-logs
+
+      - name: Publish nightly
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          git tag -f nightly "$GITHUB_SHA" && git push -f origin refs/tags/nightly
+          {
+            echo "**Test build** of \`${GITHUB_SHA::7}\` ($(date -u +%F\ %H:%M) UTC): early development, it is not playable yet."
+            echo
+            echo "Android 10+, arm64, Vulkan 1.3. You need your own copy of The Witcher 3 GOTY (GOG, 1.31)."
+            echo
+            echo "- \`witcher3-native.apk\`: $(stat -c %s witcher3-native.apk) bytes, SHA-256 \`$(sha256sum witcher3-native.apk | cut -d' ' -f1)\`"
+            echo
+            echo "Log: \`<game folder>/w3native/w3.log\` (and DXVK's logs next to it)."
+            echo
+            echo "### Recent changes"
+            git log --no-merges --pretty='- %s' -n 15
+          } > notes.md
+          gh release view nightly >/dev/null 2>&1 || gh release create nightly --title "Nightly build" --notes "Nightly" --prerelease --target "$GITHUB_SHA"
+          gh release upload nightly witcher3-native.apk lift-stats.txt --clobber
+          gh release edit nightly --notes-file notes.md --prerelease

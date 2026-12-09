@@ -9,9 +9,14 @@
 
 #include "rt64.h"
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+
 namespace rt
 {
 Config config;
+FILE* logFile = nullptr;
 
 static std::mutex logMu;
 void log(const char* fmt, ...)
@@ -23,6 +28,10 @@ void log(const char* fmt, ...)
 	va_end(ap);
 	std::lock_guard<std::mutex> l(logMu);
 	fprintf(stderr, "[w3 %u] %s\n", thisThread().tid, buf);
+	if (logFile) { fprintf(logFile, "[%u] %s\n", thisThread().tid, buf); fflush(logFile); }
+#ifdef __ANDROID__
+	__android_log_print(ANDROID_LOG_INFO, "w3", "[%u] %s", thisThread().tid, buf);
+#endif
 }
 
 void fatal(const char* fmt, ...)
@@ -34,6 +43,10 @@ void fatal(const char* fmt, ...)
 	va_end(ap);
 	fprintf(stderr, "[w3] FATAL: %s\n", buf);
 	fflush(stderr);
+	if (logFile) { fprintf(logFile, "FATAL: %s\n", buf); fflush(logFile); }
+#ifdef __ANDROID__
+	__android_log_print(ANDROID_LOG_ERROR, "w3", "FATAL: %s", buf);
+#endif
 	_exit(70);
 }
 
