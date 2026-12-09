@@ -1,5 +1,6 @@
 // Files, directories and file mappings. Guest paths (C:\Witcher3\...) are mapped to host paths by rt::hostPath.
 #include <dirent.h>
+#include <errno.h>
 #include <strings.h>
 #include <fcntl.h>
 #include <fnmatch.h>
@@ -149,6 +150,22 @@ IMPORT(KERNEL32, CreateFileA) { openFile(c, ptr<const char>(arg(c, 0)), (uint32_
 
 // ReadFile/WriteFile. With an OVERLAPPED the offset comes from it and the I/O completes at once:
 // Internal = status, InternalHigh = bytes, hEvent signalled (the game's streaming waits on that event).
+// whole transfers: a FUSE-backed storage (Android /storage/emulated) may return less than asked before the end of file
+static ssize_t fullIo(int fd, void* buf, size_t len, bool write, int64_t off)
+{
+	size_t done = 0;
+	while (done < len)
+	{
+		char* p = (char*)buf + done;
+		ssize_t n = off >= 0 ? (write ? pwrite(fd, p, len - done, (off_t)(off + done)) : pread(fd, p, len - done, (off_t)(off + done)))
+		                     : (write ? ::write(fd, p, len - done) : read(fd, p, len - done));
+		if (n < 0) { if (errno == EINTR) continue; return done ? (ssize_t)done : -1; }
+		if (n == 0) break;
+		done += (size_t)n;
+	}
+	return (ssize_t)done;
+}
+
 static void fileIo(CPU* c, bool write)
 {
 	File* f = fileOf(arg(c, 0));
@@ -160,7 +177,12 @@ static void fileIo(CPU* c, bool write)
 	if (ov)
 	{
 		uint64_t off = guest::load<uint32_t>(ov + 16) | ((uint64_t)guest::load<uint32_t>(ov + 20) << 32);
-		n = write ? pwrite(f->fd, buf, len, (off_t)off) : pread(f->fd, buf, len, (off_t)off);
+		n = fullIo(f->fd, buf, len, write, (int64_t)off);
+		if (!write && f->path.find("w3strings") != std::string::npos)
+		{
+			static std::atomic<int> k{0};
+			if (k++ < 40) log("ReadFile (overlapped) %s: %zu asked at %llu, %zd read", f->path.c_str(), len, (unsigned long long)off, n);
+		}
 		if (n >= 0 && !f->overlapped) lseek(f->fd, (off_t)(off + n), SEEK_SET);
 		bool eof = !write && n == 0 && len > 0;
 		guest::store<uint64_t>(ov, n < 0 ? 0xC0000185ull : eof ? 0xC0000011ull : 0);   // STATUS_IO_DEVICE_ERROR / END_OF_FILE / SUCCESS
@@ -173,7 +195,12 @@ static void fileIo(CPU* c, bool write)
 		ret(c, 1);
 		return;
 	}
-	n = write ? ::write(f->fd, buf, len) : read(f->fd, buf, len);
+	n = fullIo(f->fd, buf, len, write, -1);
+	if (!write && f->path.find("w3strings") != std::string::npos)
+	{
+		static std::atomic<int> k{0};
+		if (k++ < 40) log("ReadFile %s: %zu asked, %zd read, at %lld", f->path.c_str(), len, n, (long long)lseek(f->fd, 0, SEEK_CUR));
+	}
 	if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), n > 0 ? (uint32_t)n : 0);
 	if (n < 0) setLastError(write ? 29 : 30);
 	ret(c, n >= 0);

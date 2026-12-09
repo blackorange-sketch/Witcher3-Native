@@ -61,6 +61,7 @@ public class GameActivity extends SDLActivity {
         if (data == null) data = game + "/w3native";
         String driver = getIntent().getStringExtra("driver");
         return new String[] { game, data, getApplicationInfo().nativeLibraryDir, driver == null ? "" : driver,
-            java.util.Locale.getDefault().getLanguage(), getIntent().getBooleanExtra("pad", true) ? "1" : "0" };
+            java.util.Locale.getDefault().getLanguage(), getIntent().getBooleanExtra("pad", true) ? "1" : "0",
+            getIntent().getBooleanExtra("video", false) ? "1" : "0" };
     }
 }
