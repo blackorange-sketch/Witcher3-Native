@@ -25,6 +25,31 @@ public class LauncherActivity extends Activity {
     private EditText path;
     private TextView status;
     private boolean scanned;
+    private TextView lastLog;
+
+    private static String tail(File f, int maxBytes) {
+        if (f == null || !f.isFile()) return null;
+        try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r")) {
+            long n = r.length(), from = Math.max(0, n - maxBytes);
+            byte[] b = new byte[(int) (n - from)];
+            r.seek(from);
+            r.readFully(b);
+            return new String(b, "UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void showLastLog() {
+        String game = path.getText().toString().trim();
+        if (game.isEmpty()) return;
+        StringBuilder s = new StringBuilder();
+        String j = tail(new File(game, "w3native/java_crash.txt"), 4000);
+        if (j != null) s.append("Java:\n").append(j).append("\n");
+        String w = tail(new File(game, "w3native/w3.log"), 6000);
+        if (w != null) s.append("Last run (w3native/w3.log):\n").append(w);
+        lastLog.setText(s.toString());
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -62,6 +87,14 @@ public class LauncherActivity extends Activity {
         l.addView(row);
         status = new TextView(this);
         l.addView(status);
+        // the end of the last run's log (and a Java failure, if any): what happened, without a cable
+        lastLog = new TextView(this);
+        lastLog.setTextSize(11);
+        lastLog.setTypeface(android.graphics.Typeface.MONOSPACE);
+        lastLog.setTextIsSelectable(true);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(lastLog);
+        l.addView(sv, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(l);
     }
 
@@ -77,6 +110,7 @@ public class LauncherActivity extends Activity {
             }
             return;
         }
+        showLastLog();
         // the saved folder is gone (or there is none yet): look for the game once
         if (!scanned && findChild(new File(path.getText().toString().trim()), "bin/x64/witcher3.exe") == null) scan(false);
     }
@@ -170,6 +204,7 @@ public class LauncherActivity extends Activity {
             return;
         }
         getSharedPreferences("w3", MODE_PRIVATE).edit().putString("game", game).apply();
+        new File(game, "w3native/java_crash.txt").delete();
         Intent i = new Intent(this, GameActivity.class);
         i.putExtra("game", game);
         i.putExtra("data", game + "/w3native");
