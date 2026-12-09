@@ -80,13 +80,17 @@ struct ThreadCtx
 	uint32_t tid = 0;
 	uint64_t stackLow = 0, stackHigh = 0;
 	const char* lastImport = "";
-	uint64_t lastCaller = 0;                // guest return address of that import call            // for the watchdog: what the thread last called, and how often
+	uint64_t lastCaller = 0;
+	struct Recent { const char* name; uint64_t caller, a0, a1, ret; };
+	Recent recent[48] = {};                  // the last import calls (dumped on exit and on fatal errors)
+	unsigned recentPos = 0;                // guest return address of that import call            // for the watchdog: what the thread last called, and how often
 	std::atomic<uint64_t> importCalls{0};
 };
 ThreadCtx& thisThread();
 void registerThread(ThreadCtx* t);                       // shown by the watchdog
 void unregisterThread(ThreadCtx* t);
 void startWatchdog();
+void dumpRecentImports(ThreadCtx& t);               // logs the thread's last import calls
 extern std::string (*watchExtra)();                      // extra text for each watchdog line (file I/O stats)
 bool setEventHandle(uint64_t h);                          // SetEvent for host code (overlapped I/O completion)
 void setLastError(uint32_t e);

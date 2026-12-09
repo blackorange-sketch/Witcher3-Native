@@ -49,7 +49,7 @@ IMPORT(KERNEL32, GetProcessAffinityMask)
 IMPORT(KERNEL32, SetThreadAffinityMask) { ret(c, 1); }
 IMPORT(KERNEL32, SetThreadPriority) { ret(c, 1); }
 IMPORT(KERNEL32, GetThreadPriority) { ret(c, 0); }
-IMPORT(KERNEL32, ExitProcess) { log("ExitProcess(%u)", (unsigned)arg(c, 0)); fflush(stderr); _exit((int)arg(c, 0)); }
+IMPORT(KERNEL32, ExitProcess) { log("ExitProcess(%u)", (unsigned)arg(c, 0)); dumpRecentImports(thisThread()); fflush(stderr); _exit((int)arg(c, 0)); }
 IMPORT(KERNEL32, TerminateProcess) { log("TerminateProcess(%u)", (unsigned)arg(c, 1)); fflush(stderr); _exit((int)arg(c, 1)); }
 IMPORT(KERNEL32, IsProcessorFeaturePresent)
 {

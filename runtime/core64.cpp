@@ -37,6 +37,17 @@ void log(const char* fmt, ...)
 #endif
 }
 
+void dumpRecentImports(ThreadCtx& t)
+{
+	log("last import calls of thread %u (oldest first):", t.tid);
+	for (unsigned i = 0; i < 48; i++)
+	{
+		const ThreadCtx::Recent& r = t.recent[(t.recentPos + i) % 48];
+		if (!r.name) continue;
+		log("  %s(%llx, %llx) -> %llx  from %llx", r.name, (unsigned long long)r.a0, (unsigned long long)r.a1, (unsigned long long)r.ret, (unsigned long long)r.caller);
+	}
+}
+
 void fatal(const char* fmt, ...)
 {
 	char buf[4096];
@@ -50,6 +61,7 @@ void fatal(const char* fmt, ...)
 #ifdef __ANDROID__
 	__android_log_print(ANDROID_LOG_ERROR, "w3", "FATAL: %s", buf);
 #endif
+	{ static std::atomic<bool> once{false}; if (!once.exchange(true)) dumpRecentImports(thisThread()); }
 	_exit(70);
 }
 

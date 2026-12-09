@@ -107,6 +107,46 @@ IMPORT(WS2_32, WSAStartup)
 	ret(c, 0);
 }
 IMPORT(WS2_32, WSACleanup) { ret(c, 0); }
+// No network: sockets fail with WSAENETDOWN, byte-order helpers work.
+static thread_local uint32_t wsaError = 0;
+static void sockFail(CPU* c) { wsaError = 10050; ret(c, ~0ull); }   // SOCKET_ERROR / INVALID_SOCKET
+IMPORT_AS(WS2_32, ws_htonl, "#8") { ret(c, __builtin_bswap32((uint32_t)arg(c, 0))); }
+IMPORT_AS(WS2_32, ws_htons, "#9") { ret(c, __builtin_bswap16((uint16_t)arg(c, 0))); }
+IMPORT_AS(WS2_32, ws_ntohl, "#14") { ret(c, __builtin_bswap32((uint32_t)arg(c, 0))); }
+IMPORT_AS(WS2_32, ws_ntohs, "#15") { ret(c, __builtin_bswap16((uint16_t)arg(c, 0))); }
+IMPORT_AS(WS2_32, ws_socket, "#23") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_setsockopt, "#21") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_getsockopt, "#7") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_select, "#18") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_sendto, "#20") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_send, "#19") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_recvfrom, "#17") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_recv, "#16") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_listen, "#13") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_getpeername, "#5") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_getsockname, "#6") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_ioctlsocket, "#10") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_connect, "#4") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_closesocket, "#3") { ret(c, 0); }
+IMPORT_AS(WS2_32, ws_bind, "#2") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_accept, "#1") { sockFail(c); }
+IMPORT_AS(WS2_32, ws_inet_addr, "#11") { ret(c, 0xffffffffu); }   // INADDR_NONE
+IMPORT_AS(WS2_32, ws_WSAGetLastError, "#111") { ret(c, wsaError); }
+IMPORT_AS(WS2_32, ws_WSASetLastError, "#112") { wsaError = (uint32_t)arg(c, 0); ret(c, 0); }
+IMPORT_AS(WS2_32, ws_gethostbyname, "#52") { wsaError = 11001; ret(c, 0); }   // WSAHOST_NOT_FOUND
+IMPORT_AS(WS2_32, ws_WSAFDIsSet, "#151") { ret(c, 0); }
+IMPORT_AS(WS2_32, ws_WSAStartup, "#115")
+{
+	uint8_t* d = ptr<uint8_t>(arg(c, 1));
+	memset(d, 0, 408);
+	*(uint16_t*)d = 0x0202; *(uint16_t*)(d + 2) = 0x0202;
+	ret(c, 0);
+}
+IMPORT_AS(WS2_32, ws_WSACleanup, "#116") { ret(c, 0); }
+IMPORT_AS(WS2_32, ws_gethostname, "#57") { ret(c, putA(arg(c, 0), (uint32_t)arg(c, 1), "kaer-morhen") < arg(c, 1) ? 0 : ~0ull); }
+IMPORT(WS2_32, getaddrinfo) { ret(c, 11001); }
+IMPORT(WS2_32, freeaddrinfo) { ret(c, 0); }
+IMPORT(WS2_32, WSAIoctl) { sockFail(c); }
 IMPORT(WS2_32, gethostname) { ret(c, putA(arg(c, 0), (uint32_t)arg(c, 1), "kaer-morhen") < arg(c, 1) ? 0 : ~0ull); }
 
 // ---- USER32 / GDI32 basics (windowing comes with the Android surface)

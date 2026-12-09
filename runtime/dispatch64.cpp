@@ -45,6 +45,8 @@ static void callImport(CPU* c, imports::Entry* en)
 		t.lastCaller = guest::load<uint64_t>(c->r[RSP]);
 		t.importCalls.fetch_add(1, std::memory_order_relaxed);
 	}
+	ThreadCtx::Recent& rec = thisThread().recent[thisThread().recentPos++ % 48];
+	rec = {en->name.c_str(), guest::load<uint64_t>(c->r[RSP]), c->r[RCX], c->r[RDX], 0};
 	imports::Entry* prev = imports::current;
 	imports::current = en;
 	if (config.traceImports) log("[imp] %s!%s(%llx, %llx, %llx, %llx)", en->dll.c_str(), en->name.c_str(),
@@ -56,6 +58,7 @@ static void callImport(CPU* c, imports::Entry* en)
 			(unsigned long long)c->r[RCX], (unsigned long long)c->r[RDX], (unsigned long long)c->r[R8], (unsigned long long)c->r[R9]);
 		c->r[RAX] = 0;
 	}
+	rec.ret = c->r[RAX];
 	imports::current = prev;
 	c->r[RSP] += 8;
 }
