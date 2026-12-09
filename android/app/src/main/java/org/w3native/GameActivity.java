@@ -37,6 +37,7 @@ public class GameActivity extends SDLActivity {
         String data = getIntent().getStringExtra("data");
         if (game == null) game = "/storage/emulated/0/Witcher3";
         if (data == null) data = game + "/w3native";
-        return new String[] { game, data };
+        String driver = getIntent().getStringExtra("driver");
+        return new String[] { game, data, getApplicationInfo().nativeLibraryDir, driver == null ? "" : driver };
     }
 }

@@ -5,6 +5,10 @@
 
 #include <mutex>
 
+#ifdef W3_ADRENOTOOLS
+#include <adrenotools/driver.h>
+#endif
+
 #include "hostcall64.h"
 #include "imports64.h"
 #include "rt64.h"
@@ -22,6 +26,19 @@ void loadDxvk()
 	static std::once_flag once;
 	std::call_once(once, [] {
 		wsi::init();
+#ifdef W3_ADRENOTOOLS
+		// a driver of our own (Turnip): the Qualcomm driver lacks shaderInt64, which DXVK requires
+		if (!config.vkDriver.empty())
+		{
+			size_t k = config.vkDriver.find_last_of('/');
+			std::string dir = config.vkDriver.substr(0, k + 1), name = config.vkDriver.substr(k + 1);
+			void* vk = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, nullptr, (config.nativeLibDir + "/").c_str(), dir.c_str(), name.c_str(), nullptr, nullptr);
+			void* gipa = vk ? dlsym(vk, "vkGetInstanceProcAddr") : nullptr;
+			log("Vulkan driver %s: %s", name.c_str(), gipa ? "loaded" : (vk ? "no vkGetInstanceProcAddr" : dlerror()));
+			if (gipa) { char b[32]; snprintf(b, sizeof b, "%llx", (unsigned long long)(uintptr_t)gipa); setenv("DXVK_ANDROID_GIPA", b, 1); }
+		}
+		else log("Vulkan: the system driver");
+#endif
 		std::string dir = getenv("W3_DXVK_DIR") ? getenv("W3_DXVK_DIR") : ".";
 		dxgiLib = dlopen((dir + "/libdxvk_dxgi.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
 		if (!dxgiLib) dxgiLib = dlopen("libdxvk_dxgi.so", RTLD_NOW | RTLD_GLOBAL);

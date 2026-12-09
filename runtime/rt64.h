@@ -20,6 +20,8 @@ struct Config
 	std::string dataRoot = "/tmp/w3-data";   // writable: Documents, AppData, temp
 	std::string exePath;                    // host path of witcher3.exe
 	bool traceImports = false;              // log every import call
+	std::string nativeLibDir;               // Android: the app's native library folder (adrenotools hooks)
+	std::string vkDriver;                   // Android: a Vulkan driver to load instead of the system one (Turnip), full path
 };
 extern Config config;
 extern FILE* logFile;                    // log copy (Android: w3.log in the data folder)

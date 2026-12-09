@@ -19,6 +19,7 @@ android {
                           "-DLIFTED_DIR=" + (project.findProperty('liftedDir') ?: ''),
                           "-DLIFTED_PHYSX_DIR=" + (project.findProperty('liftedPhysxDir') ?: ''),
                           "-DSDL2_DIR=" + (project.findProperty('sdl2Dir') ?: ''),
+                          "-DADRENOTOOLS_DIR=" + (project.findProperty('adrenotoolsDir') ?: ''),
                           *(project.hasProperty('useCcache') ? ["-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", "-DCMAKE_C_COMPILER_LAUNCHER=ccache"] : [])
             }
         }

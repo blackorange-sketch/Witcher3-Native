@@ -25,3 +25,11 @@ target_include_directories(main PRIVATE ${RT} ${SDL2_DIR}/include)
 target_compile_options(main PRIVATE -O2 -fno-strict-aliasing -march=armv8.2-a -fno-emulated-tls)
 set_source_files_properties(${LIFTED_SRC} PROPERTIES COMPILE_OPTIONS "-w")
 target_link_libraries(main SDL2 log android dl)
+
+# libadrenotools (BSD-2): loads a Vulkan driver shipped by the user (Turnip) instead of the system one; its hook
+# libraries are packaged next to libmain.so
+if(ADRENOTOOLS_DIR)
+  add_subdirectory(${ADRENOTOOLS_DIR} adrenotools)
+  target_link_libraries(main adrenotools)
+  target_compile_definitions(main PRIVATE W3_ADRENOTOOLS=1)
+endif()

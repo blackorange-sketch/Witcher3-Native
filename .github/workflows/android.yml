@@ -110,6 +110,10 @@ jobs:
           $TC/llvm-strip -o deps/dxvk/libdxvk_dxgi.so dxvk-build/src/dxgi/libdxvk_dxgi.so
           $TC/llvm-strip -o deps/dxvk/libdxvk_d3d11.so dxvk-build/src/d3d11/libdxvk_d3d11.so
           ls -la deps/dxvk
+      - name: libadrenotools
+        run: |
+          git clone -q --recursive https://github.com/bylaws/libadrenotools
+          git -C libadrenotools checkout -q 8fae8ce254dfc1344527e05301e43f37dea2df80 && git -C libadrenotools submodule update -q --init --recursive
       - name: Native libraries for the APK
         run: |
           mkdir -p jnilibs/arm64-v8a
@@ -133,7 +137,7 @@ jobs:
           set -o pipefail
           gradle assembleRelease -PversionName=nightly -PversionCode=${{ github.run_number }} \
             -PliftedDir=${{ github.workspace }}/lifted -PliftedPhysxDir=${{ github.workspace }}/lifted_physx \
-            -Psdl2Dir=${{ github.workspace }}/deps/sdl2 -PjniLibsDir=${{ github.workspace }}/jnilibs -PuseCcache=1 --no-daemon 2>&1 | tee ../gradle.log | grep -vE '^\s*$|C/C\+\+: (Building|\[)' | tail -200
+            -Psdl2Dir=${{ github.workspace }}/deps/sdl2 -PadrenotoolsDir=${{ github.workspace }}/libadrenotools -PjniLibsDir=${{ github.workspace }}/jnilibs -PuseCcache=1 --no-daemon 2>&1 | tee ../gradle.log | grep -vE '^\s*$|C/C\+\+: (Building|\[)' | tail -200
           cp app/build/outputs/apk/release/app-release.apk ../witcher3-native.apk
           ls -la ../witcher3-native.apk
           ccache -s | head -8
@@ -155,6 +159,7 @@ jobs:
             echo "**Test build** of \`${GITHUB_SHA::7}\` ($(date -u +%F\ %H:%M) UTC): early development, it is not playable yet."
             echo
             echo "Android 10+, arm64, Vulkan 1.3. You need your own copy of The Witcher 3 GOTY (GOG, 1.31)."
+            echo "Adreno: put a Turnip driver (.zip for adrenotools or the .so) into \`<game folder>/w3native/driver/\` (the Qualcomm driver lacks shaderInt64, which DXVK needs)."
             echo
             echo "- \`witcher3-native.apk\`: $(stat -c %s witcher3-native.apk) bytes, SHA-256 \`$(sha256sum witcher3-native.apk | cut -d' ' -f1)\`"
             echo

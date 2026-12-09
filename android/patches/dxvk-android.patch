@@ -1,0 +1,73 @@
+diff --git a/src/vulkan/vulkan_loader.cpp b/src/vulkan/vulkan_loader.cpp
+index a9d8ffb9..d65af0de 100644
+--- a/src/vulkan/vulkan_loader.cpp
++++ b/src/vulkan/vulkan_loader.cpp
+@@ -10,6 +10,17 @@
+ namespace dxvk::vk {
+ 
+   static std::pair<HMODULE, PFN_vkGetInstanceProcAddr> loadVulkanLibrary() {
++#ifdef __ANDROID__
++    // a driver loaded by the app itself (adrenotools: Turnip instead of the system driver) hands over its
++    // vkGetInstanceProcAddr as a hex pointer in DXVK_ANDROID_GIPA
++    if (const char* gipa = getenv("DXVK_ANDROID_GIPA")) {
++      uintptr_t p = uintptr_t(strtoull(gipa, nullptr, 16));
++      if (p) {
++        Logger::info(str::format("Vulkan: vkGetInstanceProcAddr of the app's driver @ 0x", std::hex, p));
++        return std::make_pair(HMODULE(nullptr), reinterpret_cast<PFN_vkGetInstanceProcAddr>(p));
++      }
++    }
++#endif
+     static const std::array dllNames = {
+ #ifdef _WIN32
+       "winevulkan.dll",
+diff --git a/src/wsi/sdl2/wsi_platform_sdl2.cpp b/src/wsi/sdl2/wsi_platform_sdl2.cpp
+index 203cb6d9..d8c02558 100644
+--- a/src/wsi/sdl2/wsi_platform_sdl2.cpp
++++ b/src/wsi/sdl2/wsi_platform_sdl2.cpp
+@@ -15,6 +15,8 @@ namespace dxvk::wsi {
+         "SDL2.dll"
+ #elif defined(__APPLE__)
+         "libSDL2-2.0.0.dylib"
++#elif defined(__ANDROID__)
++        "libSDL2.so"
+ #else
+         "libSDL2-2.0.so.0"
+ #endif
+diff --git a/src/wsi/sdl2/wsi_window_sdl2.cpp b/src/wsi/sdl2/wsi_window_sdl2.cpp
+index 85413da5..05d851e2 100644
+--- a/src/wsi/sdl2/wsi_window_sdl2.cpp
++++ b/src/wsi/sdl2/wsi_window_sdl2.cpp
+@@ -10,6 +10,12 @@
+ 
+ #include <windows.h>
+ #include <SDL_vulkan.h>
++#ifdef __ANDROID__
++#include <SDL_syswm.h>
++#include <android/native_window.h>
++#include <vulkan/vulkan_android.h>
++#include "../../util/util_win32_compat.h"
++#endif
+ 
+ namespace dxvk::wsi {
+ 
+@@ -176,6 +182,20 @@ namespace dxvk::wsi {
+           VkSurfaceKHR*             pSurface) {
+     SDL_Window* window = fromHwnd(hWindow);
+ 
++#ifdef __ANDROID__
++    // through the instance's own entry points: the instance may come from another Vulkan loader than SDL's (a
++    // driver the app loaded itself)
++    auto getWmInfo = reinterpret_cast<SDL_bool (*)(SDL_Window*, SDL_SysWMinfo*)>(GetProcAddress(libsdl, "SDL_GetWindowWMInfo"));
++    auto create = reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(pfnVkGetInstanceProcAddr(instance, "vkCreateAndroidSurfaceKHR"));
++    SDL_SysWMinfo info = { };
++    SDL_VERSION(&info.version);
++    if (getWmInfo && create && getWmInfo(window, &info) && info.info.android.window) {
++      VkAndroidSurfaceCreateInfoKHR ci = { VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR };
++      ci.window = info.info.android.window;
++      return create(instance, &ci, nullptr, pSurface);
++    }
++#endif
++
+     return SDL_Vulkan_CreateSurface(window, instance, pSurface)
+          ? VK_SUCCESS
+          : VK_ERROR_OUT_OF_HOST_MEMORY;

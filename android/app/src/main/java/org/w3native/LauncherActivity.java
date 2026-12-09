@@ -26,6 +26,80 @@ public class LauncherActivity extends Activity {
     private TextView status;
     private boolean scanned;
     private TextView lastLog;
+    private android.widget.CheckBox turnip;
+
+    // a Turnip driver the user put into <game>/w3native/driver/: an adrenotools .zip or the .so itself
+    static File findDriver(String game) {
+        File d = new File(game, "w3native/driver");
+        File[] fs = d.listFiles();
+        if (fs == null) return null;
+        File zip = null, so = null;
+        for (File f : fs) {
+            String n = f.getName().toLowerCase();
+            if (n.endsWith(".so") && so == null) so = f;
+            if (n.endsWith(".zip") && zip == null) zip = f;
+        }
+        return so != null ? so : zip;
+    }
+
+    // the driver must be loaded from the app's own storage (dlopen refuses /sdcard): copy (or unpack) it there
+    private String installDriver(File src) throws java.io.IOException {
+        File dir = new File(getFilesDir(), "driver");
+        File[] old = dir.listFiles();
+        if (old != null) for (File f : old) f.delete();
+        dir.mkdirs();
+        if (src.getName().toLowerCase().endsWith(".so")) {
+            File dst = new File(dir, src.getName());
+            copy(new java.io.FileInputStream(src), dst);
+            return dst.getPath();
+        }
+        String lib = null;
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(src)) {
+            java.util.zip.ZipEntry meta = z.getEntry("meta.json");
+            if (meta != null) {
+                String json = new String(readAll(z.getInputStream(meta)), "UTF-8");
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"libraryName\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+                if (m.find()) lib = m.group(1);
+            }
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> en = z.entries();
+            while (en.hasMoreElements()) {
+                java.util.zip.ZipEntry e = en.nextElement();
+                String n = e.getName();
+                if (e.isDirectory() || !n.endsWith(".so")) continue;
+                String base = n.substring(n.lastIndexOf('/') + 1);
+                copy(z.getInputStream(e), new File(dir, base));
+                if (lib == null) lib = base;
+            }
+        }
+        if (lib == null) throw new java.io.IOException("no .so in " + src.getName());
+        return new File(dir, lib).getPath();
+    }
+
+    private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] b = new byte[65536];
+        int n;
+        while ((n = in.read(b)) > 0) o.write(b, 0, n);
+        in.close();
+        return o.toByteArray();
+    }
+
+    private static void copy(java.io.InputStream in, File dst) throws java.io.IOException {
+        try (java.io.OutputStream o = new java.io.FileOutputStream(dst)) {
+            byte[] b = new byte[65536];
+            int n;
+            while ((n = in.read(b)) > 0) o.write(b, 0, n);
+        } finally {
+            in.close();
+        }
+    }
+
+    private void updateDriverBox() {
+        File d = findDriver(path.getText().toString().trim());
+        turnip.setEnabled(d != null);
+        turnip.setChecked(d != null && getSharedPreferences("w3", MODE_PRIVATE).getBoolean("turnip", true));
+        turnip.setText(d != null ? "Turnip driver: " + d.getName() : "Turnip driver: put a .zip or .so into w3native/driver/ (the system driver lacks shaderInt64)");
+    }
 
     private static String tail(File f, int maxBytes) {
         if (f == null || !f.isFile()) return null;
@@ -85,6 +159,8 @@ public class LauncherActivity extends Activity {
         start.setOnClickListener(v -> start());
         row.addView(start, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         l.addView(row);
+        turnip = new android.widget.CheckBox(this);
+        l.addView(turnip);
         status = new TextView(this);
         l.addView(status);
         // the end of the last run's log (and a Java failure, if any): what happened, without a cable
@@ -111,6 +187,7 @@ public class LauncherActivity extends Activity {
             return;
         }
         showLastLog();
+        updateDriverBox();
         // the saved folder is gone (or there is none yet): look for the game once
         if (!scanned && findChild(new File(path.getText().toString().trim()), "bin/x64/witcher3.exe") == null) scan(false);
     }
@@ -161,6 +238,7 @@ public class LauncherActivity extends Activity {
                     return;
                 }
                 path.setText(found.get(0).getPath());
+                updateDriverBox();
                 StringBuilder s = new StringBuilder("Found: " + found.get(0).getPath());
                 for (int i = 1; i < found.size(); i++) s.append("\nalso: ").append(found.get(i).getPath());
                 status.setText(s.toString());
@@ -188,6 +266,7 @@ public class LauncherActivity extends Activity {
         String base = vol.equalsIgnoreCase("primary") ? Environment.getExternalStorageDirectory().getPath() : "/storage/" + vol;
         String p = rel.isEmpty() ? base : base + "/" + rel;
         path.setText(p);
+        updateDriverBox();
         status.setText(findChild(new File(p), "bin/x64/witcher3.exe") != null ? "Game found in " + p : "bin/x64/witcher3.exe is not in " + p);
     }
 
@@ -206,6 +285,16 @@ public class LauncherActivity extends Activity {
         getSharedPreferences("w3", MODE_PRIVATE).edit().putString("game", game).apply();
         new File(game, "w3native/java_crash.txt").delete();
         Intent i = new Intent(this, GameActivity.class);
+        File drv = findDriver(game);
+        getSharedPreferences("w3", MODE_PRIVATE).edit().putBoolean("turnip", turnip.isChecked()).apply();
+        if (drv != null && turnip.isChecked()) {
+            try {
+                i.putExtra("driver", installDriver(drv));
+            } catch (Exception e) {
+                status.setText("Driver " + drv.getName() + ": " + e);
+                return;
+            }
+        }
         i.putExtra("game", game);
         i.putExtra("data", game + "/w3native");
         startActivity(i);

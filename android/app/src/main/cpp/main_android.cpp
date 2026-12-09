@@ -54,12 +54,15 @@ extern "C" int SDL_main(int argc, char** argv)
 
 	rt::config.gameRoot = argc > 1 ? argv[1] : "/sdcard/Witcher3";
 	rt::config.dataRoot = argc > 2 ? argv[2] : rt::config.gameRoot + "/w3native";
+	rt::config.nativeLibDir = argc > 3 ? argv[3] : "";
+	rt::config.vkDriver = argc > 4 ? argv[4] : "";
 	mkdir(rt::config.dataRoot.c_str(), 0755);
 	rt::logFile = fopen((rt::config.dataRoot + "/w3.log").c_str(), "w");
 	// DXVK: its log and caches next to ours
 	setenv("DXVK_LOG_PATH", rt::config.dataRoot.c_str(), 1);
 	setenv("DXVK_STATE_CACHE_PATH", rt::config.dataRoot.c_str(), 1);
 	setenv("DXVK_LOG_LEVEL", "info", 0);
-	rt::log("Witcher 3 Native: game %s, data %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str());
+	rt::log("Witcher 3 Native: game %s, data %s, driver %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str(),
+		rt::config.vkDriver.empty() ? "system" : rt::config.vkDriver.c_str());
 	return rt::runGame();
 }
