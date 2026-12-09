@@ -3,6 +3,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <vector>
 
@@ -305,7 +306,13 @@ IMPORT(USER32, MessageBoxW)
 	ret(c, 1);
 }
 IMPORT(USER32, DisableProcessWindowsGhosting) {}
-IMPORT(USER32, ShowCursor) { ret(c, 0); }
+// the display counter: games loop "while (ShowCursor(FALSE) >= 0)" until the cursor is hidden
+IMPORT(USER32, ShowCursor)
+{
+	static std::atomic<int> count{0};
+	int n = arg(c, 0) & 0xffffffff ? ++count : --count;
+	ret(c, (uint64_t)(int64_t)n);
+}
 IMPORT(USER32, GetDesktopWindow) { ret(c, 0x10010); }
 IMPORT(USER32, GetForegroundWindow) { ret(c, 0x10020); }
 IMPORT(USER32, LoadCursorW) { ret(c, 0x10030); }
