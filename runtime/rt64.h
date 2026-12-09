@@ -31,9 +31,11 @@ struct Config
 	int renderScale = 100;                  // the game's resolution, percent of the screen's
 	int renderW = 0, renderH = 0;           // or exactly (from the launcher's list); 0: the screen's
 
-	std::string gameArgs;                   // added to the game's command line (-lang RU -speech RU)            // the text language chosen for the game (lower case): what Windows locale calls report
+	std::string gameArgs;
+	bool profile = false;                   // sample where the game threads spend their time, log the top functions                   // added to the game's command line (-lang RU -speech RU)            // the text language chosen for the game (lower case): what Windows locale calls report
 };
 void prepareUserSettings();
+void startProfiler();                        // profile64.cpp (config.profile)
 extern std::atomic<uint64_t> framesPresented;   // IDXGISwapChain::Present calls (the launcher's loading screen waits for them)                  // user.settings: language from the installed files, resolution = the screen
 
 // The game pad (XInput user 0): the Android on-screen controls write it, XInputGetState reads it
@@ -106,9 +108,11 @@ struct ThreadCtx
 	Recent recent[256] = {};                  // the last import calls (dumped on exit and on fatal errors)
 	unsigned recentPos = 0;                // guest return address of that import call            // for the watchdog: what the thread last called, and how often
 	std::atomic<uint64_t> importCalls{0};
-	int traceLeft = 0;                     // log this many next import calls of the thread (set when a file of interest opens)
+	int traceLeft = 0;
+	int hostTid = 0;                       // the Linux thread id (the profiler signals it)                     // log this many next import calls of the thread (set when a file of interest opens)
 };
 ThreadCtx& thisThread();
+std::vector<std::pair<int, unsigned>> threadIds();   // (Linux tid, guest tid) of the game threads
 void registerThread(ThreadCtx* t);                       // shown by the watchdog
 void unregisterThread(ThreadCtx* t);
 void startWatchdog();

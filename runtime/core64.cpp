@@ -1,5 +1,6 @@
 // Logging, strings, paths, handles, threads and TEBs.
 #include <dirent.h>
+#include <sys/syscall.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -65,7 +66,7 @@ void fatal(const char* fmt, ...)
 	_exit(70);
 }
 
-std::atomic<uint64_t> rt::framesPresented{0};
+std::atomic<uint64_t> framesPresented{0};
 
 // ---- strings
 size_t wlen(const char16_t* s) { size_t n = 0; if (s) while (s[n]) n++; return n; }
@@ -285,7 +286,14 @@ ThreadCtx& thisThread() { return tctx; }
 static std::mutex thrMu;
 static std::vector<ThreadCtx*> threads;
 std::string (*watchExtra)() = nullptr;
-void registerThread(ThreadCtx* t) { std::lock_guard<std::mutex> l(thrMu); threads.push_back(t); }
+void registerThread(ThreadCtx* t) { t->hostTid = (int)syscall(SYS_gettid); std::lock_guard<std::mutex> l(thrMu); threads.push_back(t); }
+std::vector<std::pair<int, unsigned>> threadIds()
+{
+	std::lock_guard<std::mutex> l(thrMu);
+	std::vector<std::pair<int, unsigned>> v;
+	for (ThreadCtx* t : threads) v.push_back({t->hostTid, t->tid});
+	return v;
+}
 void unregisterThread(ThreadCtx* t) { std::lock_guard<std::mutex> l(thrMu); threads.erase(std::remove(threads.begin(), threads.end(), t), threads.end()); }
 void startWatchdog()
 {

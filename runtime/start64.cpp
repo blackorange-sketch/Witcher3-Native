@@ -44,6 +44,8 @@ static int runGameOnThisThread()
 	c->r[RSP] = t.stackHigh - 0x100;
 	registerThread(&t);
 	startWatchdog();
+	if (getenv("W3_PROFILE")) config.profile = true;
+	if (config.profile) startProfiler();
 	log("main thread: stack %llx-%llx, TEB %llx; entry %llx", (unsigned long long)t.stackLow, (unsigned long long)t.stackHigh,
 		(unsigned long long)t.teb, (unsigned long long)image.entry);
 	initModules(c);

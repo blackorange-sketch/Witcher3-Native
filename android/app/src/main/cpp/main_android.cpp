@@ -97,6 +97,7 @@ extern "C" int SDL_main(int argc, char** argv)
 		if (sscanf(argv[10], "%dx%d", &w, &h) == 2) { rt::config.renderW = w; rt::config.renderH = h; }
 		else rt::config.renderScale = atoi(argv[10]);
 	}
+	rt::config.profile = argc > 12 && argv[12][0] == '1';         // the launcher's profiler box
 	if (argc > 11 && argv[11][0] == '1')
 	{
 		// diagnosis: every thread on one big core (threads made later inherit it). On one core a reordering of memory

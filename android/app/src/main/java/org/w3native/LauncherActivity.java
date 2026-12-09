@@ -236,6 +236,7 @@ public class LauncherActivity extends Activity {
         TextView show = arrow("SHOW  ▶");
         show.setOnClickListener(v -> showLastLog());
         logRow.addView(show);
+        toggleRow(pg, "PROFILER", "Every 20 s the log gets the frame rate and where the game spends its time (costs a little speed)", "profile", false);
         toggleRow(pg, "ONE CPU CORE", "Diagnosis: the whole game on one core (slow). If crashes stop with it, they come from threads", "onecore", false);
 
         statusText = label("", 10, GOLD, condensedBold, 0.15f);
@@ -778,6 +779,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("pad", prefs.getBoolean("pad", true));
         i.putExtra("video", prefs.getBoolean("video", true));
         i.putExtra("onecore", prefs.getBoolean("onecore", false));
+        i.putExtra("profile", prefs.getBoolean("profile", false));
         i.putExtra("lang", chosen(textLangs, "lang"));
         i.putExtra("speech", chosen(speechLangs, "speech"));
         i.putExtra("res", prefs.getString("res", ""));
