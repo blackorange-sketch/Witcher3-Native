@@ -23,7 +23,29 @@ public class GameActivity extends SDLActivity {
         hideBars();
         if (getIntent().getBooleanExtra("pad", true))
             addContentView(new GamepadView(this), new android.view.ViewGroup.LayoutParams(-1, -1));
+        // the loading screen covers the black surface until the game draws its first frames
+        final LoadingView loading = new LoadingView(this);
+        addContentView(loading, new android.view.ViewGroup.LayoutParams(-1, -1));
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                long frames = 0;
+                try { frames = nativeFrames(); } catch (Throwable ignored) {}
+                if (frames >= 3) {
+                    loading.animate().alpha(0f).setDuration(600).withEndAction(() -> {
+                        loading.stop();
+                        android.view.ViewGroup p = (android.view.ViewGroup) loading.getParent();
+                        if (p != null) p.removeView(loading);
+                    }).start();
+                    return;
+                }
+                h.postDelayed(this, 200);
+            }
+        }, 500);
     }
+
+    // frames the game has shown (libmain.so)
+    public static native long nativeFrames();
 
     private void hideBars() {
         getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -64,7 +86,7 @@ public class GameActivity extends SDLActivity {
             java.util.Locale.getDefault().getLanguage(), getIntent().getBooleanExtra("pad", true) ? "1" : "0",
             getIntent().getBooleanExtra("video", false) ? "1" : "0",
             str(getIntent().getStringExtra("lang")), str(getIntent().getStringExtra("speech")),
-            Integer.toString(getIntent().getIntExtra("scale", 100)),
+            str(getIntent().getStringExtra("res")),
             getIntent().getBooleanExtra("onecore", false) ? "1" : "0" };
     }
 

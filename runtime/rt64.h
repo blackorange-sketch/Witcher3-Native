@@ -29,9 +29,12 @@ struct Config
 	std::string gameLang = "en";
 	std::string textLang, speechLang;       // chosen in the launcher ("" = automatic)
 	int renderScale = 100;                  // the game's resolution, percent of the screen's
+	int renderW = 0, renderH = 0;           // or exactly (from the launcher's list); 0: the screen's
+
 	std::string gameArgs;                   // added to the game's command line (-lang RU -speech RU)            // the text language chosen for the game (lower case): what Windows locale calls report
 };
-void prepareUserSettings();                  // user.settings: language from the installed files, resolution = the screen
+void prepareUserSettings();
+extern std::atomic<uint64_t> framesPresented;   // IDXGISwapChain::Present calls (the launcher's loading screen waits for them)                  // user.settings: language from the installed files, resolution = the screen
 
 // The game pad (XInput user 0): the Android on-screen controls write it, XInputGetState reads it
 struct PadState

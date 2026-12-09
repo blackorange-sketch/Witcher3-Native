@@ -173,7 +173,8 @@ void prepareUserSettings()
 
 	int w, h;
 	wsi::displaySize(w, h);
-	if (config.renderScale > 0 && config.renderScale < 100) { w = w * config.renderScale / 100 & ~1; h = h * config.renderScale / 100 & ~1; }
+	if (config.renderW > 0 && config.renderH > 0) { w = config.renderW & ~1; h = config.renderH & ~1; }
+	else if (config.renderScale > 0 && config.renderScale < 100) { w = w * config.renderScale / 100 & ~1; h = h * config.renderScale / 100 & ~1; }
 	// quoted, as the game writes it: unquoted "2800x1260" reads as 2800
 	ini.set("Viewport", "Resolution", "\"" + std::to_string(w) + "x" + std::to_string(h) + "\"");
 	// the game drops the whole file when its [General] ConfigVersion differs from bin/config/base/general.ini's

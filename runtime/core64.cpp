@@ -65,6 +65,8 @@ void fatal(const char* fmt, ...)
 	_exit(70);
 }
 
+std::atomic<uint64_t> rt::framesPresented{0};
+
 // ---- strings
 size_t wlen(const char16_t* s) { size_t n = 0; if (s) while (s[n]) n++; return n; }
 

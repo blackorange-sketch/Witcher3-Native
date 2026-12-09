@@ -52,6 +52,9 @@ void onFault(int sig, siginfo_t* si, void* uc)
 }
 }
 
+// frames shown so far: the loading screen stays until the game draws
+extern "C" JNIEXPORT jlong JNICALL Java_org_w3native_GameActivity_nativeFrames(JNIEnv*, jclass) { return (jlong)rt::framesPresented.load(); }
+
 // the on-screen pad (GameActivity's GamepadView): XInput user 0
 extern "C" JNIEXPORT void JNICALL Java_org_w3native_GameActivity_nativePad(JNIEnv*, jclass, jint buttons, jfloat lx, jfloat ly,
 	jfloat rx, jfloat ry, jfloat lt, jfloat rt)
@@ -88,7 +91,12 @@ extern "C" int SDL_main(int argc, char** argv)
 	rt::config.skipVideos = !(argc > 7 && argv[7][0] == '1');   // the launcher's "videos" box
 	if (argc > 8) rt::config.textLang = argv[8];                  // the launcher's language choices ("" = automatic)
 	if (argc > 9) rt::config.speechLang = argv[9];
-	if (argc > 10) rt::config.renderScale = atoi(argv[10]);       // percent of the screen resolution
+	if (argc > 10)                                                // "WxH" from the launcher's list, or a percent of the screen
+	{
+		int w = 0, h = 0;
+		if (sscanf(argv[10], "%dx%d", &w, &h) == 2) { rt::config.renderW = w; rt::config.renderH = h; }
+		else rt::config.renderScale = atoi(argv[10]);
+	}
 	if (argc > 11 && argv[11][0] == '1')
 	{
 		// diagnosis: every thread on one big core (threads made later inherit it). On one core a reordering of memory

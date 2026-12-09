@@ -48,6 +48,20 @@ void loadDxvk()
 	});
 }
 
+// IDXGISwapChain::Present (vtable 8) counted: the loading screen of the Android app goes when frames come
+void present(CPU* c, uint64_t addr)
+{
+	using F = int32_t (*)(uint64_t, uint64_t, uint64_t);
+	c->r[RAX] = (uint32_t)((F)(uintptr_t)addr)(arg(c, 0), (uint32_t)arg(c, 1), (uint32_t)arg(c, 2));
+	framesPresented.fetch_add(1, std::memory_order_relaxed);
+}
+void hookPresent(uint64_t swapChain)
+{
+	if (!swapChain) return;
+	uint64_t vt = guest::load<uint64_t>(swapChain);
+	hostcall::addSpecial(guest::load<uint64_t>(vt + 8 * 8), present);
+}
+
 // DXGI_SWAP_CHAIN_DESC.OutputWindow (+48) / CreateSwapChainForHwnd(hwnd): the guest HWND -> host window
 void createSwapChain(CPU* c, uint64_t addr)
 {
@@ -57,6 +71,7 @@ void createSwapChain(CPU* c, uint64_t addr)
 	using F = int32_t (*)(uint64_t, uint64_t, uint64_t, uint64_t);
 	int32_t hr = ((F)(uintptr_t)addr)(arg(c, 0), arg(c, 1), desc ? (uint64_t)(uintptr_t)copy.data() : 0, arg(c, 3));
 	log("IDXGIFactory::CreateSwapChain -> %08x", (unsigned)hr);
+	if (hr >= 0 && arg(c, 3)) hookPresent(guest::load<uint64_t>(arg(c, 3)));
 	c->r[RAX] = (uint32_t)hr;
 }
 void createSwapChainForHwnd(CPU* c, uint64_t addr)
@@ -64,6 +79,7 @@ void createSwapChainForHwnd(CPU* c, uint64_t addr)
 	using F = int32_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 	int32_t hr = ((F)(uintptr_t)addr)(arg(c, 0), arg(c, 1), (uint64_t)(uintptr_t)wsi::hostWindow(arg(c, 2)), arg(c, 3), arg(c, 4), arg(c, 5), arg(c, 6));
 	log("IDXGIFactory2::CreateSwapChainForHwnd -> %08x", (unsigned)hr);
+	if (hr >= 0 && arg(c, 6)) hookPresent(guest::load<uint64_t>(arg(c, 6)));
 	c->r[RAX] = (uint32_t)hr;
 }
 // DXVK native's WCHAR is wchar_t (4 bytes); the game's is 2 bytes. Structures with WCHAR arrays are fetched into a
