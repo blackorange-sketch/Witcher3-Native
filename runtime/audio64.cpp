@@ -93,7 +93,19 @@ void mix(float* out, int frames)
 			}
 		}
 	}
-	for (int i = 0; i < 2 * frames; i++) out[i] = out[i] > 1 ? 1 : out[i] < -1 ? -1 : out[i];
+	float peak = 0;
+	for (int i = 0; i < 2 * frames; i++) { out[i] = out[i] > 1 ? 1 : out[i] < -1 ? -1 : out[i]; peak = std::max(peak, std::fabs(out[i])); }
+	// now and then: is anything audible coming through
+	static int calls = 0, playingMax = 0;
+	static float peakMax = 0;
+	peakMax = std::max(peakMax, peak);
+	{
+		std::lock_guard<std::mutex> l(mu);
+		int np = 0;
+		for (Buffer* b : buffers) np += !b->primary && b->playing;
+		playingMax = std::max(playingMax, np);
+	}
+	if (++calls % 1000 == 0) { log("audio: %d buffers playing, peak %.3f", playingMax, peakMax); peakMax = 0; playingMax = 0; }
 	for (uint64_t h : signal) setEventHandle(h);
 }
 
@@ -259,6 +271,8 @@ uint64_t bufferVtbl()
 			std::lock_guard<std::mutex> l(mu);
 			b->playing = true;
 			b->looping = (arg(c, 3) & 1) != 0;
+			static int n = 0;
+			if (n++ < 10) log("audio: play %s buffer (%u bytes)%s", b->primary ? "primary" : "secondary", b->size, b->looping ? ", looping" : "");
 			ret(c, 0);
 		},
 		[](CPU* c) {                                                      // SetCurrentPosition(bytes)

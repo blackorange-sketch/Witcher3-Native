@@ -1,5 +1,9 @@
 // The smaller system DLLs: ADVAPI32, SHELL32, OLE32, WINMM, VCOMP110 (OpenMP), XINPUT, DINPUT8, WS2_32, USER32/GDI32
 // basics. Graphics (d3d11/dxgi) come later through DXVK.
+#include <mutex>
+#include <memory>
+#include <map>
+#include <thread>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -81,6 +85,44 @@ IMPORT(OLE32, StringFromGUID2)
 IMPORT(WINMM, timeGetTime) { ret(c, (uint32_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 IMPORT(WINMM, timeBeginPeriod) { ret(c, 0); }
 IMPORT(WINMM, timeEndPeriod) { ret(c, 0); }
+// timeSetEvent(delay, resolution, callback or event, user, flags): the video's sound thread runs on a periodic timer
+// that sets an event (TIME_CALLBACK_EVENT_SET / _PULSE); a host thread does that. Function callbacks are not supported.
+namespace
+{
+std::mutex timerMu;
+std::map<uint32_t, std::shared_ptr<std::atomic<bool>>> timers;
+uint32_t nextTimer = 1;
+}
+IMPORT(WINMM, timeSetEvent)
+{
+	uint32_t delay = (uint32_t)arg(c, 0), flags = (uint32_t)arg(c, 4);
+	uint64_t cb = arg(c, 2);
+	if (!(flags & 0x30)) { log("timeSetEvent: function callbacks not supported (flags %x)", flags); ret(c, 0); return; }
+	auto stop = std::make_shared<std::atomic<bool>>(false);
+	uint32_t id;
+	{ std::lock_guard<std::mutex> l(timerMu); id = nextTimer++; timers[id] = stop; }
+	bool periodic = flags & 1;
+	std::thread([=] {
+		auto next = std::chrono::steady_clock::now();
+		do
+		{
+			next += std::chrono::milliseconds(delay ? delay : 1);
+			std::this_thread::sleep_until(next);
+			if (*stop) break;
+			setEventHandle(cb);
+		} while (periodic);
+	}).detach();
+	ret(c, id);
+}
+IMPORT(WINMM, timeKillEvent)
+{
+	std::lock_guard<std::mutex> l(timerMu);
+	auto it = timers.find((uint32_t)arg(c, 0));
+	if (it == timers.end()) { ret(c, 97); return; }   // MMSYSERR_INVALPARAM
+	*it->second = true;
+	timers.erase(it);
+	ret(c, 0);
+}
 
 // ---- VCOMP110 (OpenMP runtime): parallel regions run on the calling thread as a team of one
 // void _vcomp_fork(BOOL if, int nargs, void (*wrapper)(...), ...)
