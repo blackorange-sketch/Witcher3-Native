@@ -52,6 +52,7 @@ LiftedFnPtr liftedAt(uint64_t addr);    // nullptr when the address is no lifted
 uint64_t guestCall(CPU* c, uint64_t fn, std::initializer_list<uint64_t> args);
 
 // ---- strings
+std::u16string& currentDir();                             // the guest's current directory (SetCurrentDirectory)
 std::string narrow(const char16_t* s);                   // UTF-16 -> UTF-8
 std::string narrowN(const char16_t* s, size_t n);
 std::u16string widen(const std::string& s);              // UTF-8 -> UTF-16

@@ -291,6 +291,19 @@ static void fillFind(uint64_t out, const std::string& dir, const std::string& na
 	*(uint32_t*)(o + 32) = (uint32_t)st.st_size;
 	putW(out + 44, 260, widen(name));
 }
+// Windows wildcards: "*.*" is everything, and a trailing '.' means "no extension" ("content\\*." lists the
+// content0, content1... folders; fnmatch would only give "." and "..").
+static bool winMatch(const std::string& pat, const std::string& name)
+{
+	if (pat == "*" || pat == "*.*") return true;
+	if (pat.size() > 1 && pat.back() == '.')
+	{
+		if (name == "." || name == "..") return true;
+		if (name.find('.') != std::string::npos) return false;
+		return fnmatch(pat.substr(0, pat.size() - 1).c_str(), name.c_str(), 0) == 0;
+	}
+	return fnmatch(pat.c_str(), name.c_str(), 0) == 0;
+}
 IMPORT(KERNEL32, FindFirstFileExW)
 {
 	std::string win = narrow(wstr(arg(c, 0)));
@@ -305,10 +318,12 @@ IMPORT(KERNEL32, FindFirstFileExW)
 		while (dirent* e = readdir(d))
 		{
 			std::string n = e->d_name;
-			if (fnmatch(f->pattern == "*.*" ? "*" : f->pattern.c_str(), lower(n).c_str(), 0) == 0) f->names.push_back(n);
+			if (winMatch(f->pattern, lower(n))) f->names.push_back(n);
 		}
 		closedir(d);
 	}
+	static std::atomic<int> logged{0};
+	if (logged++ < 200) log("find %s -> %zu", win.c_str(), f->names.size());
 	if (f->names.empty()) { delete f; setLastError(2); ret(c, ~0ull); return; }
 	fillFind(arg(c, 2), f->dir, f->names[0]);
 	f->next = 1;
@@ -324,13 +339,14 @@ IMPORT(KERNEL32, FindNextFileW)
 IMPORT(KERNEL32, FindClose) { closeHandle(arg(c, 0)); ret(c, 1); }
 
 // ---- paths and directories
-static std::u16string& curDir() { static std::u16string d = u"C:\\Witcher3\\bin\\x64"; return d; }
+static std::u16string& curDir() { return currentDir(); }
 IMPORT(KERNEL32, GetCurrentDirectoryW)
 {
 	uint32_t cap = (uint32_t)arg(c, 0);
 	ret(c, putW(arg(c, 1), cap, curDir()));
 }
-IMPORT(KERNEL32, SetCurrentDirectoryW) { curDir() = wstr(arg(c, 0)); log("SetCurrentDirectory(%s)", narrow(curDir().c_str()).c_str()); ret(c, 1); }
+static std::u16string fullPath(std::u16string p);
+IMPORT(KERNEL32, SetCurrentDirectoryW) { curDir() = fullPath(wstr(arg(c, 0))); log("SetCurrentDirectory(%s)", narrow(curDir().c_str()).c_str()); ret(c, 1); }
 static std::u16string fullPath(std::u16string p)
 {
 	bool abs = p.size() >= 2 && p[1] == u':';

@@ -125,6 +125,8 @@ static std::string matchEntry(const std::string& dir, const std::string& name)
 	return name;
 }
 
+std::u16string& currentDir() { static std::u16string d = u"C:\\Witcher3\\bin\\x64"; return d; }
+
 std::string hostPath(const std::string& winPath)
 {
 	std::string p = winPath;
@@ -136,9 +138,11 @@ std::string hostPath(const std::string& winPath)
 	else if (lp.size() >= 2 && lp[1] == ':') { root = config.dataRoot + "/drive_" + lp.substr(0, 1); rest = p.size() > 3 ? p.substr(3) : ""; }
 	else
 	{
-		// relative to the current directory: the game folder's bin/x64
-		root = config.gameRoot + "/bin/x64";
-		rest = p;
+		// relative to the current directory (the game sets it to C:\Witcher3\bin)
+		std::string cd = narrow(currentDir().c_str());
+		if (cd.size() < 2 || cd[1] != ':') cd = "C:\\Witcher3\\bin\\x64";
+		if (lp.size() >= 1 && lp[0] == '/') cd = cd.substr(0, 2);   // "\x" = root of the current drive
+		return hostPath(cd + "\\" + winPath);
 	}
 	std::string out = root;
 	size_t i = 0;
