@@ -2,6 +2,7 @@
 // 2000 samples a second in all); the handler stores the interrupted pc. Every 20 s the samples are resolved with
 // dladdr (lifted functions are exported as f_<guest address>) and the busiest functions are logged, per game thread
 // and overall, with the frame rate (IDXGISwapChain::Present calls) of the interval.
+#include <dirent.h>
 #include <dlfcn.h>
 #include <signal.h>
 #include <sys/syscall.h>
@@ -53,7 +54,10 @@ std::string name(uint64_t pc)
 		return r;
 	}
 	const char* f = info.dli_fname ? strrchr(info.dli_fname, '/') : nullptr;
-	return std::string(f ? f + 1 : "?") + "+?";
+	// no symbol (local functions of the system libraries, memcpy variants...): the library and a 4 KB bucket
+	char b[32];
+	snprintf(b, sizeof b, "+%llx", (unsigned long long)((pc - (uint64_t)(uintptr_t)info.dli_fbase) & ~0xfffull));
+	return std::string(f ? f + 1 : "?") + b;
 }
 }
 
@@ -73,10 +77,20 @@ void startProfiler()
 		for (;;)
 		{
 			std::this_thread::sleep_for(std::chrono::microseconds(500));
-			auto ids = threadIds();
-			if (ids.empty()) continue;
-			auto& t = ids[k++ % ids.size()];
-			if (t.first) syscall(SYS_tgkill, getpid(), t.first, SIGPROF);
+			// every thread of the process: DXVK's (dxvk-cs, dxvk-submit...) and the driver's too, not only the game's
+			static std::vector<int> tids;
+			if (k % 2000 == 0 || tids.empty())
+			{
+				tids.clear();
+				if (DIR* d = opendir("/proc/self/task"))
+				{
+					while (dirent* e = readdir(d)) if (e->d_name[0] != '.') tids.push_back(atoi(e->d_name));
+					closedir(d);
+				}
+			}
+			if (tids.empty()) continue;
+			int tid = tids[k++ % tids.size()];
+			if (tid != (int)syscall(SYS_gettid)) syscall(SYS_tgkill, getpid(), tid, SIGPROF);
 		}
 	}).detach();
 	// the report
@@ -108,20 +122,43 @@ void startProfiler()
 				threadTotal[s.tid]++;
 			}
 			done = end;
+			// waiting (futex, sleep, poll) is not work: per thread the share of samples at work and what it was
+			auto idle = [](const std::string& f) {
+				return f == "syscall" || f == "nanosleep" || f == "clock_nanosleep" || f == "epoll_pwait" || f == "__epoll_pwait" || f == "poll" ||
+					f == "ppoll" || f == "read" || f == "__futex_wait" || f == "sched_yield" || f == "pthread_cond_wait" || f == "pthread_cond_timedwait";
+			};
 			log("profile: %.1f fps, %zu samples", (frames1 - frames0) / secs, n);
-			auto top = [](const std::map<std::string, unsigned>& m, size_t k) {
+			auto top = [&](const std::map<std::string, unsigned>& m, size_t k) {
 				std::vector<std::pair<unsigned, std::string>> v;
-				for (auto& e : m) v.push_back({e.second, e.first});
+				for (auto& e : m) if (!idle(e.first)) v.push_back({e.second, e.first});
 				std::sort(v.rbegin(), v.rend());
 				if (v.size() > k) v.resize(k);
 				return v;
 			};
-			for (auto& e : top(overall, 30)) log("profile:   %5.1f%%  %s", 100.0 * e.first / std::max<size_t>(n, 1), e.second.c_str());
+			unsigned busyAll = 0;
+			for (auto& e : overall) if (!idle(e.first)) busyAll += e.second;
+			for (auto& e : top(overall, 25)) log("profile:   %5.1f%% of the work  %s", 100.0 * e.first / std::max(busyAll, 1u), e.second.c_str());
+			std::vector<std::pair<double, int>> order;
 			for (auto& pt : perThread)
 			{
+				unsigned busy = 0;
+				for (auto& e : pt.second) if (!idle(e.first)) busy += e.second;
+				order.push_back({(double)busy / threadTotal[pt.first], pt.first});
+			}
+			std::sort(order.rbegin(), order.rend());
+			for (auto& o : order)
+			{
+				if (o.first < 0.03) continue;
+				int tid = o.second;
+				char comm[32] = "?";
+				char path[64];
+				snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+				if (FILE* f = fopen(path, "r")) { if (fgets(comm, sizeof comm, f)) comm[strcspn(comm, "\n")] = 0; fclose(f); }
 				std::string line;
-				for (auto& e : top(pt.second, 6)) { char b[128]; snprintf(b, sizeof b, " %s %.0f%%;", e.second.c_str(), 100.0 * e.first / threadTotal[pt.first]); line += b; }
-				log("profile: thread %u (%u samples):%s", guestTid.count(pt.first) ? guestTid[pt.first] : 0, threadTotal[pt.first], line.c_str());
+				unsigned busy = 0;
+				for (auto& e : perThread[tid]) if (!idle(e.first)) busy += e.second;
+				for (auto& e : top(perThread[tid], 6)) { char b[128]; snprintf(b, sizeof b, " %s %.0f%%;", e.second.c_str(), 100.0 * e.first / std::max(busy, 1u)); line += b; }
+				log("profile: %s/%d (game thread %u): busy %.0f%% —%s", comm, tid, guestTid.count(tid) ? guestTid[tid] : 0, 100 * o.first, line.c_str());
 			}
 			frames0 = frames1;
 			t0 = t1;
