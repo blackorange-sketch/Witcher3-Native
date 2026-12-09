@@ -57,7 +57,21 @@ struct Thread : Waitable
 	void acquire(uint32_t) override {}
 };
 
-Waitable* waitable(uint64_t h) { Object* o = getHandle(h); return o && o->kind != KFile && o->kind != KFind && o->kind != KMapping ? dynamic_cast<Waitable*>(o) : nullptr; }
+struct AlwaysReady : Waitable
+{
+	AlwaysReady() : Waitable(KEvent) {}
+	bool ready(uint32_t) const override { return true; }
+	void acquire(uint32_t) override {}
+};
+// a file handle is signalled when its (here always synchronous) I/O is done
+Waitable* waitable(uint64_t h)
+{
+	static AlwaysReady fileDone;
+	Object* o = getHandle(h);
+	if (!o || o->kind == KFind || o->kind == KMapping) return nullptr;
+	if (o->kind == KFile) return &fileDone;
+	return dynamic_cast<Waitable*>(o);
+}
 
 // WAIT_OBJECT_0 + i, WAIT_TIMEOUT 0x102, WAIT_FAILED
 uint32_t waitFor(const uint64_t* hs, uint32_t n, bool all, uint32_t ms)
@@ -90,6 +104,15 @@ uint32_t waitFor(const uint64_t* hs, uint32_t n, bool all, uint32_t ms)
 void signalAll() { waitCv.notify_all(); }
 
 uint64_t createEvent(bool manual, bool initial) { return newHandle(new Event(manual, initial)); }
+}
+
+bool rt::setEventHandle(uint64_t h)
+{
+	auto* e = dynamic_cast<Event*>(waitable(h));
+	if (!e) return false;
+	{ std::lock_guard<std::mutex> l(waitMu); e->signaled = true; }
+	signalAll();
+	return true;
 }
 
 IMPORT(KERNEL32, CreateEventW) { ret(c, createEvent(arg(c, 1) != 0, arg(c, 2) != 0)); }

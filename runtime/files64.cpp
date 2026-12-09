@@ -21,6 +21,7 @@ struct File : Object
 	int fd = -1;
 	std::string path;
 	bool console = false;
+	bool overlapped = false;   // FILE_FLAG_OVERLAPPED: no file pointer, every read/write names its offset
 	File() : Object(KFile) {}
 };
 struct Find : Object
@@ -59,7 +60,7 @@ void mkdirs(const std::string& p)
 		if (i == p.size() || p[i] == '/') mkdir(p.substr(0, i).c_str(), 0755);
 }
 
-void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp)
+void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp, uint32_t attrs)
 {
 	std::string hp = hostPath(win);
 	int flags = (access & 0x40000000) ? ((access & 0x80000000) ? O_RDWR : O_WRONLY) : O_RDONLY;   // GENERIC_WRITE / READ
@@ -91,6 +92,7 @@ void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp)
 		return;
 	}
 	auto* f = new File(); f->fd = fd; f->path = hp;
+	f->overlapped = (attrs & 0x40000000) != 0;
 	static std::atomic<int> logged{0};
 	if (logged++ < 300) log("open %s", win.c_str());   // the first files the game opens (start-up progress)
 	setLastError(existed && (disp == 2 || disp == 4) ? 183 : 0);
@@ -112,24 +114,42 @@ IMPORT(KERNEL32, WriteConsoleW) { log("console: %s", narrowN(wstr(arg(c, 1)), (s
 IMPORT(KERNEL32, ReadConsoleW) { ret(c, 0); }
 IMPORT(KERNEL32, PeekNamedPipe) { ret(c, 0); }
 
-IMPORT(KERNEL32, CreateFileW) { openFile(c, narrow(wstr(arg(c, 0))), (uint32_t)arg(c, 1), (uint32_t)arg(c, 4)); }
-IMPORT(KERNEL32, CreateFileA) { openFile(c, ptr<const char>(arg(c, 0)), (uint32_t)arg(c, 1), (uint32_t)arg(c, 4)); }
-IMPORT(KERNEL32, ReadFile)
+IMPORT(KERNEL32, CreateFileW) { openFile(c, narrow(wstr(arg(c, 0))), (uint32_t)arg(c, 1), (uint32_t)arg(c, 4), (uint32_t)arg(c, 5)); }
+IMPORT(KERNEL32, CreateFileA) { openFile(c, ptr<const char>(arg(c, 0)), (uint32_t)arg(c, 1), (uint32_t)arg(c, 4), (uint32_t)arg(c, 5)); }
+
+// ReadFile/WriteFile. With an OVERLAPPED the offset comes from it and the I/O completes at once:
+// Internal = status, InternalHigh = bytes, hEvent signalled (the game's streaming waits on that event).
+static void fileIo(CPU* c, bool write)
 {
 	File* f = fileOf(arg(c, 0));
 	if (!f) { setLastError(6); ret(c, 0); return; }
-	ssize_t n = read(f->fd, ptr<void>(arg(c, 1)), (size_t)(uint32_t)arg(c, 2));
+	void* buf = ptr<void>(arg(c, 1));
+	size_t len = (uint32_t)arg(c, 2);
+	uint64_t ov = arg(c, 4);
+	ssize_t n;
+	if (ov)
+	{
+		uint64_t off = guest::load<uint32_t>(ov + 16) | ((uint64_t)guest::load<uint32_t>(ov + 20) << 32);
+		n = write ? pwrite(f->fd, buf, len, (off_t)off) : pread(f->fd, buf, len, (off_t)off);
+		if (n >= 0 && !f->overlapped) lseek(f->fd, (off_t)(off + n), SEEK_SET);
+		bool eof = !write && n == 0 && len > 0;
+		guest::store<uint64_t>(ov, n < 0 ? 0xC0000185ull : eof ? 0xC0000011ull : 0);   // STATUS_IO_DEVICE_ERROR / END_OF_FILE / SUCCESS
+		guest::store<uint64_t>(ov + 8, n > 0 ? (uint64_t)n : 0);
+		uint64_t ev = guest::load<uint64_t>(ov + 24) & ~1ull;
+		if (ev) setEventHandle(ev);
+		if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), n > 0 ? (uint32_t)n : 0);
+		if (n < 0) { setLastError(23); ret(c, 0); return; }
+		if (eof) { setLastError(38); ret(c, 0); return; }   // ERROR_HANDLE_EOF
+		ret(c, 1);
+		return;
+	}
+	n = write ? ::write(f->fd, buf, len) : read(f->fd, buf, len);
 	if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), n > 0 ? (uint32_t)n : 0);
+	if (n < 0) setLastError(write ? 29 : 30);
 	ret(c, n >= 0);
 }
-IMPORT(KERNEL32, WriteFile)
-{
-	File* f = fileOf(arg(c, 0));
-	if (!f) { setLastError(6); ret(c, 0); return; }
-	ssize_t n = write(f->fd, ptr<void>(arg(c, 1)), (size_t)(uint32_t)arg(c, 2));
-	if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), n > 0 ? (uint32_t)n : 0);
-	ret(c, n >= 0);
-}
+IMPORT(KERNEL32, ReadFile) { fileIo(c, false); }
+IMPORT(KERNEL32, WriteFile) { fileIo(c, true); }
 IMPORT(KERNEL32, SetFilePointerEx)
 {
 	File* f = fileOf(arg(c, 0));

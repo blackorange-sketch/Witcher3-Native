@@ -42,6 +42,7 @@ static void callImport(CPU* c, imports::Entry* en)
 	{
 		ThreadCtx& t = thisThread();
 		t.lastImport = en->name.c_str();
+		t.lastCaller = guest::load<uint64_t>(c->r[RSP]);
 		t.importCalls.fetch_add(1, std::memory_order_relaxed);
 	}
 	imports::Entry* prev = imports::current;

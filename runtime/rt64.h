@@ -73,13 +73,15 @@ struct ThreadCtx
 	uint64_t teb = 0;
 	uint32_t tid = 0;
 	uint64_t stackLow = 0, stackHigh = 0;
-	const char* lastImport = "";            // for the watchdog: what the thread last called, and how often
+	const char* lastImport = "";
+	uint64_t lastCaller = 0;                // guest return address of that import call            // for the watchdog: what the thread last called, and how often
 	std::atomic<uint64_t> importCalls{0};
 };
 ThreadCtx& thisThread();
 void registerThread(ThreadCtx* t);                       // shown by the watchdog
 void unregisterThread(ThreadCtx* t);
 void startWatchdog();
+bool setEventHandle(uint64_t h);                          // SetEvent for host code (overlapped I/O completion)
 void setLastError(uint32_t e);
 uint32_t getLastError();
 uint64_t makeTeb(uint64_t stackLow, uint64_t stackHigh, uint32_t tid);

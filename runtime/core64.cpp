@@ -197,7 +197,7 @@ void startWatchdog()
 			{
 				uint64_t n = t->importCalls.load(std::memory_order_relaxed);
 				char b[160];
-				snprintf(b, sizeof b, " t%u:%llu(+%llu) %s;", t->tid, (unsigned long long)n, (unsigned long long)(n - prev[t]), t->lastImport);
+				snprintf(b, sizeof b, " t%u:%llu(+%llu) %s@%llx;", t->tid, (unsigned long long)n, (unsigned long long)(n - prev[t]), t->lastImport, (unsigned long long)t->lastCaller);
 				line += b;
 				prev[t] = n;
 			}
