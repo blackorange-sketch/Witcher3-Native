@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <set>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -19,32 +20,33 @@ namespace rt
 namespace
 {
 std::string lower(std::string s) { for (auto& ch : s) ch = (char)tolower((unsigned char)ch); return s; }
-std::string upper(std::string s) { for (auto& ch : s) ch = (char)toupper((unsigned char)ch); return s; }
 
-// language codes of <dir>/*<suffix> ("ru.w3strings" -> "ru", "rupc.w3speech" -> "ru")
-std::set<std::string> languages(const std::string& dir, const std::string& suffix)
+// language codes of <dir>/*<suffix> ("ru.w3strings" -> "ru", "rupc.w3speech" -> "ru"): lower case -> as written on disk.
+// The game keys its languages by the file names, case-sensitively (its string hash and compare): user.settings must
+// name them exactly so ("ru", not "RU": with "RU" no strings load and the menus show #PANEL_... keys)
+std::map<std::string, std::string> languages(const std::string& dir, const std::string& suffix)
 {
-	std::set<std::string> out;
+	std::map<std::string, std::string> out;
 	if (DIR* d = opendir(dir.c_str()))
 	{
 		while (dirent* e = readdir(d))
 		{
-			std::string n = lower(e->d_name);
+			std::string name = e->d_name, n = lower(name);
 			if (n.size() > suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0)
-				out.insert(n.substr(0, n.size() - suffix.size()));
+				out[n.substr(0, n.size() - suffix.size())] = name.substr(0, n.size() - suffix.size());
 		}
 		closedir(d);
 	}
 	return out;
 }
 
-std::string pick(const std::set<std::string>& have, const std::string& current, const std::string& prefer)
+std::string pick(const std::map<std::string, std::string>& have, const std::string& current, const std::string& prefer)
 {
 	if (have.empty()) return current;
-	if (!current.empty() && have.count(lower(current))) return current;   // the player's choice, still installed
-	if (!prefer.empty() && have.count(prefer)) return upper(prefer);
-	if (have.count("en")) return "EN";
-	return upper(*have.begin());
+	if (!current.empty() && have.count(lower(current))) return have.at(lower(current));   // the player's choice, still installed
+	if (!prefer.empty() && have.count(prefer)) return have.at(prefer);
+	if (have.count("en")) return have.at("en");
+	return have.begin()->second;
 }
 
 struct Ini
@@ -130,7 +132,7 @@ void prepareUserSettings()
 	std::string loc = lower(config.locale.substr(0, 2));
 	std::string t = pick(text, ini.get("Localization", "TextLanguage"), loc);
 	// speech in the text language when it is installed (a Russian install: RU text and RU voices)
-	std::string s = speech.count(lower(t)) ? upper(t) : pick(speech, ini.get("Localization", "SpeechLanguage"), lower(t));
+	std::string s = speech.count(lower(t)) ? speech.at(lower(t)) : pick(speech, ini.get("Localization", "SpeechLanguage"), lower(t));
 	// the game starts with the Requested* languages and writes TextLanguage/SpeechLanguage from them
 	if (!t.empty()) { ini.set("Localization", "TextLanguage", t); ini.set("Localization", "RequestedTextLanguage", t); config.gameLang = lower(t); }
 	if (!s.empty()) { ini.set("Localization", "SpeechLanguage", s); ini.set("Localization", "RequestedSpeechLanguage", s); }
@@ -142,9 +144,9 @@ void prepareUserSettings()
 	ini.save(path);
 
 	std::string have;
-	for (auto& l : text) have += l + " ";
+	for (auto& l : text) have += l.second + " ";
 	have += "/ speech: ";
-	for (auto& l : speech) have += l + " ";
+	for (auto& l : speech) have += l.second + " ";
 	log("user.settings: text %s, speech %s (installed text: %s), resolution %dx%d", t.c_str(), s.c_str(), have.c_str(), w, h);
 }
 }
