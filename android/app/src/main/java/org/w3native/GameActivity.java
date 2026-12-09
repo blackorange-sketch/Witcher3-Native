@@ -17,7 +17,29 @@ public class GameActivity extends SDLActivity {
             if (prev != null) prev.uncaughtException(t, e);
         });
         super.onCreate(b);
+        // the whole screen: no system bars, drawn under the camera cutout
+        if (android.os.Build.VERSION.SDK_INT >= 28)
+            getWindow().getAttributes().layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        hideBars();
+        if (getIntent().getBooleanExtra("pad", true))
+            addContentView(new GamepadView(this), new android.view.ViewGroup.LayoutParams(-1, -1));
     }
+
+    private void hideBars() {
+        getWindow().getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideBars();
+    }
+
+    // XInput user 0 (libmain.so)
+    public static native void nativePad(int buttons, float lx, float ly, float rx, float ry, float lt, float rt);
 
     private String dataDir() {
         String game = getIntent().getStringExtra("game");
@@ -38,6 +60,7 @@ public class GameActivity extends SDLActivity {
         if (game == null) game = "/storage/emulated/0/Witcher3";
         if (data == null) data = game + "/w3native";
         String driver = getIntent().getStringExtra("driver");
-        return new String[] { game, data, getApplicationInfo().nativeLibraryDir, driver == null ? "" : driver };
+        return new String[] { game, data, getApplicationInfo().nativeLibraryDir, driver == null ? "" : driver,
+            java.util.Locale.getDefault().getLanguage(), getIntent().getBooleanExtra("pad", true) ? "1" : "0" };
     }
 }

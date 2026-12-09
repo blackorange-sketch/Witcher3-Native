@@ -24,7 +24,19 @@ struct Config
 	bool traceImports = false;              // log every import call
 	std::string nativeLibDir;               // Android: the app's native library folder (adrenotools hooks)
 	std::string vkDriver;                   // Android: a Vulkan driver to load instead of the system one (Turnip), full path
+	std::string locale;                     // the device language (ISO 639-1, e.g. "ru"): picks the game's text/speech language
 };
+void prepareUserSettings();                  // user.settings: language from the installed files, resolution = the screen
+
+// The game pad (XInput user 0): the Android on-screen controls write it, XInputGetState reads it
+struct PadState
+{
+	std::atomic<bool> connected{false};
+	std::atomic<uint32_t> buttons{0}, packet{0};
+	std::atomic<int16_t> lx{0}, ly{0}, rx{0}, ry{0};
+	std::atomic<uint8_t> lt{0}, rt{0};
+};
+extern PadState pad;
 extern Config config;
 extern FILE* logFile;                    // log copy (Android: w3.log in the data folder)
 

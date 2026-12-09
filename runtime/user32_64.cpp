@@ -97,7 +97,11 @@ IMPORT(USER32, CreateWindowExW)
 	guest::store<uint32_t>(cs + 72, exStyle);
 	if (!sendMsg(c, hwnd, 0x0081, 0, cs)) log("WM_NCCREATE returned 0 (the window is kept anyway)");   // WM_NCCREATE
 	sendMsg(c, hwnd, 0x0001, 0, cs);                                                                     // WM_CREATE
-	sendMsg(c, hwnd, 0x0005, 0, (uint64_t)((1080u << 16) | 1920u));                                      // WM_SIZE
+	{
+		int cw, ch;
+		{ std::lock_guard<std::mutex> l(mu); auto it = windows.find(hwnd); cw = it != windows.end() ? it->second.w : 1920; ch = it != windows.end() ? it->second.h : 1080; }
+		sendMsg(c, hwnd, 0x0005, 0, (uint64_t)(((uint32_t)ch << 16) | (uint32_t)cw));                    // WM_SIZE
+	}
 	ret(c, hwnd);
 }
 IMPORT(USER32, DestroyWindow) { sendMsg(c, arg(c, 0), 0x0002, 0, 0); std::lock_guard<std::mutex> l(mu); windows.erase(arg(c, 0)); ret(c, 1); }
@@ -155,8 +159,8 @@ IMPORT(USER32, SetWindowPos)
 	ret(c, 1);
 }
 static void putRect(uint64_t r, int l, int t, int rr, int b) { guest::store<int32_t>(r, l); guest::store<int32_t>(r + 4, t); guest::store<int32_t>(r + 8, rr); guest::store<int32_t>(r + 12, b); }
-IMPORT(USER32, GetClientRect) { std::lock_guard<std::mutex> l(mu); Window* w = win(arg(c, 0)); putRect(arg(c, 1), 0, 0, w ? w->w : 1920, w ? w->h : 1080); ret(c, 1); }
-IMPORT(USER32, GetWindowRect) { std::lock_guard<std::mutex> l(mu); Window* w = win(arg(c, 0)); if (w) putRect(arg(c, 1), w->x, w->y, w->x + w->w, w->y + w->h); else putRect(arg(c, 1), 0, 0, 1920, 1080); ret(c, 1); }
+IMPORT(USER32, GetClientRect) { std::lock_guard<std::mutex> l(mu); Window* w = win(arg(c, 0)); int dw, dh; wsi::displaySize(dw, dh); putRect(arg(c, 1), 0, 0, w ? w->w : dw, w ? w->h : dh); ret(c, 1); }
+IMPORT(USER32, GetWindowRect) { std::lock_guard<std::mutex> l(mu); Window* w = win(arg(c, 0)); if (w) putRect(arg(c, 1), w->x, w->y, w->x + w->w, w->y + w->h); else { int dw, dh; wsi::displaySize(dw, dh); putRect(arg(c, 1), 0, 0, dw, dh); } ret(c, 1); }
 IMPORT(USER32, AdjustWindowRect) { ret(c, 1); }
 IMPORT(USER32, GetWindowLongPtrW)
 {

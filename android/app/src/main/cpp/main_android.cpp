@@ -1,5 +1,6 @@
 // Android entry point: SDLActivity (GameActivity) calls SDL_main on its own thread with the game folder as argument.
 #include <SDL2/SDL_main.h>
+#include <jni.h>
 #include <dlfcn.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -42,6 +43,17 @@ void onFault(int sig, siginfo_t* si, void* uc)
 }
 }
 
+// the on-screen pad (GameActivity's GamepadView): XInput user 0
+extern "C" JNIEXPORT void JNICALL Java_org_w3native_GameActivity_nativePad(JNIEnv*, jclass, jint buttons, jfloat lx, jfloat ly,
+	jfloat rx, jfloat ry, jfloat lt, jfloat rt)
+{
+	auto axis = [](float v) { v = v < -1 ? -1 : v > 1 ? 1 : v; return (int16_t)(v * 32767); };
+	rt::pad.buttons = (uint32_t)buttons;
+	rt::pad.lx = axis(lx); rt::pad.ly = axis(ly); rt::pad.rx = axis(rx); rt::pad.ry = axis(ry);
+	rt::pad.lt = (uint8_t)(lt * 255); rt::pad.rt = (uint8_t)(rt * 255);
+	rt::pad.packet++;
+}
+
 extern "C" int SDL_main(int argc, char** argv)
 {
 	struct sigaction sa{};
@@ -56,11 +68,14 @@ extern "C" int SDL_main(int argc, char** argv)
 	rt::config.dataRoot = argc > 2 ? argv[2] : rt::config.gameRoot + "/w3native";
 	rt::config.nativeLibDir = argc > 3 ? argv[3] : "";
 	rt::config.vkDriver = argc > 4 ? argv[4] : "";
+	rt::config.locale = argc > 5 ? argv[5] : "";
+	rt::pad.connected = argc > 6 && argv[6][0] == '1';   // the on-screen pad
 	mkdir(rt::config.dataRoot.c_str(), 0755);
 	rt::logFile = fopen((rt::config.dataRoot + "/w3.log").c_str(), "w");
 	// DXVK: its log and caches next to ours
 	setenv("DXVK_LOG_PATH", rt::config.dataRoot.c_str(), 1);
 	setenv("DXVK_STATE_CACHE_PATH", rt::config.dataRoot.c_str(), 1);
+	setenv("DXVK_SHADER_CACHE_PATH", rt::config.dataRoot.c_str(), 1);   // compiled pipelines survive restarts
 	setenv("DXVK_LOG_LEVEL", "info", 0);
 	rt::log("Witcher 3 Native: game %s, data %s, driver %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str(),
 		rt::config.vkDriver.empty() ? "system" : rt::config.vkDriver.c_str());

@@ -27,6 +27,7 @@ public class LauncherActivity extends Activity {
     private boolean scanned;
     private TextView lastLog;
     private android.widget.CheckBox turnip;
+    private android.widget.CheckBox padBox;
 
     // a Turnip driver the user put into <game>/w3native/driver/: an adrenotools .zip or the .so itself
     static File findDriver(String game) {
@@ -161,6 +162,10 @@ public class LauncherActivity extends Activity {
         l.addView(row);
         turnip = new android.widget.CheckBox(this);
         l.addView(turnip);
+        padBox = new android.widget.CheckBox(this);
+        padBox.setText("On-screen gamepad / Екранний геймпад");
+        padBox.setChecked(getSharedPreferences("w3", MODE_PRIVATE).getBoolean("pad", true));
+        l.addView(padBox);
         status = new TextView(this);
         l.addView(status);
         // the end of the last run's log (and a Java failure, if any): what happened, without a cable
@@ -295,6 +300,8 @@ public class LauncherActivity extends Activity {
                 return;
             }
         }
+        getSharedPreferences("w3", MODE_PRIVATE).edit().putBoolean("pad", padBox.isChecked()).apply();
+        i.putExtra("pad", padBox.isChecked());
         i.putExtra("game", game);
         i.putExtra("data", game + "/w3native");
         startActivity(i);

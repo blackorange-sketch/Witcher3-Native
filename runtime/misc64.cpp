@@ -9,6 +9,7 @@
 
 #include "imports64.h"
 #include "rt64.h"
+#include "wsi64.h"
 
 using namespace rt;
 
@@ -94,8 +95,20 @@ IMPORT(VCOMP110, _vcomp_for_static_simple_init)
 IMPORT(VCOMP110, _vcomp_for_static_end) {}
 
 // ---- XINPUT1_3 (by ordinal): no pad connected yet
-IMPORT_AS(XINPUT1_3, XInputGetState, "#2") { ret(c, 1167); }   // XInputGetState: ERROR_DEVICE_NOT_CONNECTED
-IMPORT_AS(XINPUT1_3, XInputSetState, "#3") { ret(c, 1167); }   // XInputSetState
+// user 0 is the on-screen pad (Android) when it is shown
+PadState rt::pad;
+IMPORT_AS(XINPUT1_3, XInputGetState, "#2")
+{
+	if (arg(c, 0) != 0 || !pad.connected) { ret(c, 1167); return; }   // ERROR_DEVICE_NOT_CONNECTED
+	uint8_t* st = ptr<uint8_t>(arg(c, 1));
+	*(uint32_t*)st = pad.packet.load();
+	*(uint16_t*)(st + 4) = (uint16_t)pad.buttons.load();
+	st[6] = pad.lt; st[7] = pad.rt;
+	*(int16_t*)(st + 8) = pad.lx; *(int16_t*)(st + 10) = pad.ly;
+	*(int16_t*)(st + 12) = pad.rx; *(int16_t*)(st + 14) = pad.ry;
+	ret(c, 0);
+}
+IMPORT_AS(XINPUT1_3, XInputSetState, "#3") { ret(c, arg(c, 0) == 0 && pad.connected ? 0 : 1167); }   // vibration: ignored
 
 // ---- DINPUT8
 // A DirectInput with no game controllers: keyboard and mouse devices exist but report nothing (input on
@@ -297,8 +310,9 @@ IMPORT(SETUPAPI, SetupDiDestroyDeviceInfoList) { ret(c, 1); }
 // ---- USER32 / GDI32 basics (windowing comes with the Android surface)
 IMPORT(USER32, GetSystemMetrics)
 {
-	int i = (int)arg(c, 0);
-	ret(c, i == 0 ? 1920 : i == 1 ? 1080 : i == 80 ? 1 : i == 16 ? 1920 : i == 17 ? 1080 : 0);   // SM_CXSCREEN, SM_CYSCREEN, SM_CMONITORS, full screen sizes
+	int i = (int)arg(c, 0), w, h;
+	wsi::displaySize(w, h);
+	ret(c, i == 0 || i == 16 || i == 78 ? w : i == 1 || i == 17 || i == 79 ? h : i == 80 ? 1 : 0);   // SM_CXSCREEN/CYSCREEN, full-screen and virtual sizes, SM_CMONITORS
 }
 IMPORT(USER32, MessageBoxW)
 {
