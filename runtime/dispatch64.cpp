@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <csignal>
 
+#include "hostcall64.h"
 #include "imports64.h"
 #include "rt64.h"
 
@@ -58,6 +59,7 @@ void call_target(CPU* c, uint64_t a)
 {
 	if (auto f = rt::liftedAt(a)) { f(c); return; }
 	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }
+	if (hostcall::tryCall(c, a)) return;
 	rt::fatal("call to %llx: neither a lifted function nor an import (return address %llx)", (unsigned long long)a, (unsigned long long)guest::load<uint64_t>(c->r[RSP]));
 }
 
@@ -71,6 +73,7 @@ void call_target_ic(CPU* c, uint64_t a, ICache* ic)
 		return;
 	}
 	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }
+	if (hostcall::tryCall(c, a)) return;
 	rt::fatal("indirect call to %llx: neither a lifted function nor an import (return address %llx)", (unsigned long long)a, (unsigned long long)guest::load<uint64_t>(c->r[RSP]));
 }
 

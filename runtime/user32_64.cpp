@@ -8,6 +8,7 @@
 
 #include "imports64.h"
 #include "rt64.h"
+#include "wsi64.h"
 
 using namespace rt;
 
@@ -81,6 +82,7 @@ IMPORT(USER32, CreateWindowExW)
 		win.visible = style & 0x10000000;
 		windows[hwnd] = win;
 	}
+	wsi::windowCreated(hwnd, w > 0 && w < 0x10000 ? w : 1920, h > 0 && h < 0x10000 ? h : 1080);
 	log("CreateWindowEx(%s, \"%s\", %dx%d) -> %llx", narrow(cls.c_str()).c_str(), narrow(title.c_str()).c_str(), w, h, (unsigned long long)hwnd);
 	// CREATESTRUCTW on the guest side for WM_NCCREATE / WM_CREATE
 	std::vector<uint8_t> csBuf(80, 0);
@@ -125,7 +127,7 @@ static bool popMsg(uint64_t out, bool remove)
 	guest::store<uint64_t>(out + 36, 0);
 	return true;
 }
-IMPORT(USER32, PeekMessageW) { ret(c, popMsg(arg(c, 0), arg(c, 4) & 1)); }
+IMPORT(USER32, PeekMessageW) { wsi::pump(); ret(c, popMsg(arg(c, 0), arg(c, 4) & 1)); }
 IMPORT(USER32, GetMessageW)
 {
 	while (!popMsg(arg(c, 0), true)) usleep(5000);

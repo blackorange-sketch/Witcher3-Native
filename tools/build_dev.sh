@@ -21,9 +21,9 @@ for LIFTED in "$@"; do
 		[ "$o" -nt {} ] || '"$CXX"' -std=c++17 '"$OPT"' -w -I'"$HERE"'/runtime -c {} -o "$o"'
 	LIFTEDOBJS="$LIFTEDOBJS $SUB/*.o"
 done
-for f in core64 dispatch64 imports64 loader64 kernel32_64 sync64 files64 misc64 user32_64 sse42 main_dev; do
+for f in core64 dispatch64 imports64 loader64 kernel32_64 sync64 files64 misc64 user32_64 sse42 hostcall64 d3d11_64 wsi_sdl64 main_dev; do
 	$CXX -std=c++17 -O1 -g -Wall -Wno-unused-function -c "$HERE/runtime/$f.cpp" -o "$OBJ/rt_$f.o"
 done
 # shellcheck disable=SC2086
-$CXX -o "$OBJ/w3run" $LIFTEDOBJS "$OBJ"/rt_*.o -lpthread -latomic
+$CXX -o "$OBJ/w3run" $LIFTEDOBJS "$OBJ"/rt_*.o -lpthread -latomic -ldl -lSDL2
 echo "built $OBJ/w3run"
