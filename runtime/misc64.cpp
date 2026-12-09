@@ -221,6 +221,64 @@ IMPORT(WS2_32, freeaddrinfo) { ret(c, 0); }
 IMPORT(WS2_32, WSAIoctl) { sockFail(c); }
 IMPORT(WS2_32, gethostname) { ret(c, putA(arg(c, 0), (uint32_t)arg(c, 1), "kaer-morhen") < arg(c, 1) ? 0 : ~0ull); }
 
+// ---- D3DCOMPILER_47: blobs (the game ships compiled shaders; run-time HLSL compilation is not available)
+namespace blob
+{
+struct Blob { uint64_t vtbl; uint32_t refs; uint32_t pad; uint64_t size; uint64_t data; };
+uint64_t vtbl()
+{
+	static uint64_t vt = dinput::vtable("ID3DBlob", {
+		[](CPU* c) { ret(c, 0x80004002u); },                                             // QueryInterface: E_NOINTERFACE
+		[](CPU* c) { Blob* b = ptr<Blob>(arg(c, 0)); ret(c, ++b->refs); },               // AddRef
+		[](CPU* c) {                                                                     // Release
+			Blob* b = ptr<Blob>(arg(c, 0));
+			uint32_t r = --b->refs;
+			if (!r) { free((void*)(uintptr_t)b->data); free(b); }
+			ret(c, r);
+		},
+		[](CPU* c) { ret(c, ptr<Blob>(arg(c, 0))->data); },                              // GetBufferPointer
+		[](CPU* c) { ret(c, ptr<Blob>(arg(c, 0))->size); },                              // GetBufferSize
+	});
+	return vt;
+}
+uint64_t make(const void* src, uint64_t size)
+{
+	Blob* b = (Blob*)calloc(1, sizeof(Blob));
+	b->vtbl = vtbl(); b->refs = 1; b->size = size;
+	b->data = (uint64_t)(uintptr_t)calloc(1, size ? size : 1);
+	if (src) memcpy((void*)(uintptr_t)b->data, src, size);
+	return (uint64_t)(uintptr_t)b;
+}
+}
+IMPORT(D3DCOMPILER_47, D3DCreateBlob) { guest::store<uint64_t>(arg(c, 1), blob::make(nullptr, arg(c, 0))); ret(c, 0); }
+IMPORT(D3DCOMPILER_47, D3DStripShader) { guest::store<uint64_t>(arg(c, 3), blob::make(ptr<void>(arg(c, 0)), arg(c, 1))); ret(c, 0); }   // left unstripped
+IMPORT(D3DCOMPILER_47, D3DCompile)
+{
+	log("D3DCompile(%s, %s): run-time shader compilation is not available", arg(c, 5) ? ptr<const char>(arg(c, 5)) : "?", arg(c, 6) ? ptr<const char>(arg(c, 6)) : "?");
+	if (arg(c, 9)) guest::store<uint64_t>(arg(c, 9), 0);
+	if (arg(c, 10)) guest::store<uint64_t>(arg(c, 10), 0);
+	ret(c, 0x80004005u);
+}
+
+// ---- GDI32: only what window setup touches
+IMPORT(GDI32, GetStockObject) { ret(c, 0x30000 + (uint32_t)arg(c, 0)); }
+IMPORT(GDI32, CreateDCA) { ret(c, 0x31000); }
+IMPORT(GDI32, DeleteDC) { ret(c, 1); }
+IMPORT(GDI32, ExtEscape) { ret(c, 0); }   // no driver escapes
+IMPORT(GDI32, SetTextColor) { ret(c, 0); }
+IMPORT(GDI32, SetBkMode) { ret(c, 1); }
+
+// ---- HID / SETUPAPI: no HID devices (the game looks for controllers)
+IMPORT(HID, HidD_GetHidGuid)
+{
+	static const uint8_t guid[16] = {0xb2, 0x55, 0x1e, 0x4d, 0x6f, 0xf1, 0xcf, 0x11, 0x88, 0xcb, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30};
+	memcpy(ptr<void>(arg(c, 0)), guid, 16);
+}
+IMPORT(SETUPAPI, SetupDiGetClassDevsW) { ret(c, 0x32000); }   // an empty device list
+IMPORT(SETUPAPI, SetupDiEnumDeviceInterfaces) { setLastError(259); ret(c, 0); }   // ERROR_NO_MORE_ITEMS
+IMPORT(SETUPAPI, SetupDiGetDeviceInterfaceDetailW) { setLastError(259); ret(c, 0); }
+IMPORT(SETUPAPI, SetupDiDestroyDeviceInfoList) { ret(c, 1); }
+
 // ---- USER32 / GDI32 basics (windowing comes with the Android surface)
 IMPORT(USER32, GetSystemMetrics)
 {

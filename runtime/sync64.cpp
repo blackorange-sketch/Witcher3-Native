@@ -52,6 +52,7 @@ struct Thread : Waitable
 	uint32_t exitCode = 259;   // STILL_ACTIVE
 	uint32_t tid = 0;
 	uint64_t start = 0, param = 0;
+	uint32_t suspend = 0;   // CREATE_SUSPENDED: the thread waits for ResumeThread before running guest code
 	Thread() : Waitable(KThread) {}
 	bool ready(uint32_t) const override { return done; }
 	void acquire(uint32_t) override {}
@@ -202,6 +203,10 @@ static void threadMain(Thread* t, size_t stackSize)
 struct ThreadExit { uint32_t code; };
 static void threadEntry(Thread* t, size_t stackSize)
 {
+	{
+		std::unique_lock<std::mutex> l(waitMu);
+		while (t->suspend) waitCv.wait(l);
+	}
 	try { threadMain(t, stackSize); }
 	catch (ThreadExit& e)
 	{
@@ -221,7 +226,7 @@ IMPORT(KERNEL32, CreateThread)
 	uint32_t flags = (uint32_t)arg(c, 4);
 	if (arg(c, 5)) guest::store<uint32_t>(arg(c, 5), t->tid);
 	uint64_t h = newHandle(t);
-	if (flags & 4) log("CreateThread with CREATE_SUSPENDED: started at once");
+	if (flags & 4) t->suspend = 1;   // CREATE_SUSPENDED
 	// the host stack holds the lifted functions' C frames (large at -O2): far more than the default (1 MB on Android)
 	struct Start { Thread* t; size_t stack; };
 	auto* st = new Start{t, stack};
@@ -244,7 +249,15 @@ IMPORT(KERNEL32, GetExitCodeThread)
 	guest::store<uint32_t>(arg(c, 1), t->exitCode);
 	ret(c, 1);
 }
-IMPORT(KERNEL32, ResumeThread) { ret(c, 0); }
+IMPORT(KERNEL32, ResumeThread)
+{
+	auto* t = dynamic_cast<Thread*>(waitable(arg(c, 0)));
+	if (!t) { ret(c, ~0u); return; }
+	uint32_t prev;
+	{ std::lock_guard<std::mutex> l(waitMu); prev = t->suspend; if (t->suspend) t->suspend--; }
+	signalAll();
+	ret(c, prev);
+}
 IMPORT(KERNEL32, SuspendThread) { ret(c, 0); }
 IMPORT(KERNEL32, OpenThread) { ret(c, 0); }
 IMPORT(KERNEL32, GetThreadContext) { ret(c, 0); }
