@@ -69,7 +69,7 @@ jobs:
         id: deps
         with:
           path: deps
-          key: deps-${{ env.SDL2_VERSION }}-${{ env.DXVK_COMMIT }}-v1
+          key: deps-${{ env.SDL2_VERSION }}-${{ env.DXVK_COMMIT }}-${{ hashFiles('android/patches/*') }}-v1
       - name: SDL2 for Android
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
@@ -84,6 +84,8 @@ jobs:
         run: |
           git clone -q --recursive https://github.com/doitsujin/dxvk dxvk-src
           git -C dxvk-src checkout -q $DXVK_COMMIT && git -C dxvk-src submodule update -q --init --recursive
+          # Android: SDL2's library is libSDL2.so there (android/patches)
+          for p in android/patches/dxvk-*.patch; do git -C dxvk-src apply ../$p; done
           TC=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
           cat > android.cross <<CROSS
           [binaries]
