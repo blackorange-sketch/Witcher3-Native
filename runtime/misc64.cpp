@@ -260,6 +260,20 @@ IMPORT(D3DCOMPILER_47, D3DCompile)
 	ret(c, 0x80004005u);
 }
 
+// ---- DSOUND (Scaleform video sound): no DirectSound device; the game's audio goes another way
+IMPORT_AS(DSOUND, DirectSoundCreate8, "#11")
+{
+	if (arg(c, 1)) guest::store<uint64_t>(arg(c, 1), 0);
+	ret(c, 0x88780078u);   // DSERR_NODRIVER
+}
+
+// ---- NVIDIA HBAO+ (GFSDK_SSAO): not available, the game falls back to its own SSAO
+IMPORT_IN(GFSDK_SSAO, "GFSDK_SSAO.win64.dll", CreateContext, "GFSDK_SSAO_CreateContext_D3D11")
+{
+	if (arg(c, 1)) guest::store<uint64_t>(arg(c, 1), 0);
+	ret(c, 1);   // not GFSDK_SSAO_OK
+}
+
 // ---- GDI32: only what window setup touches
 IMPORT(GDI32, GetStockObject) { ret(c, 0x30000 + (uint32_t)arg(c, 0)); }
 IMPORT(GDI32, CreateDCA) { ret(c, 0x31000); }

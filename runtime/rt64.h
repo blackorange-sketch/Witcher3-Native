@@ -130,6 +130,11 @@ namespace imports { using HostFn = void (*)(CPU*); void registerFn(const char* d
 	static void imp_##dll##_##name(CPU* c); \
 	static const bool reg_##dll##_##name = (imports::registerFn(#dll ".dll", #name, imp_##dll##_##name), true); \
 	static void imp_##dll##_##name(CPU* c)
+// for DLL names that are not C identifiers: IMPORT_IN(GFSDK_SSAO, "GFSDK_SSAO.win64.dll", CreateContext, "GFSDK_SSAO_CreateContext_D3D11")
+#define IMPORT_IN(tag, dllstr, cname, str) \
+	static void imp_##tag##_##cname(CPU* c); \
+	static const bool reg_##tag##_##cname = (imports::registerFn(dllstr, str, imp_##tag##_##cname), true); \
+	static void imp_##tag##_##cname(CPU* c)
 // for import names that are not C identifiers (ordinals): IMPORT_AS(XINPUT1_3, XInputGetState, "#2")
 #define IMPORT_AS(dll, cname, str) \
 	static void imp_##dll##_##cname(CPU* c); \
