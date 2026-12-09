@@ -22,7 +22,9 @@ set_target_properties(SDL2 PROPERTIES IMPORTED_LOCATION ${SDL2_DIR}/lib/libSDL2.
 add_library(main SHARED ${RUNTIME_SRC} ${LIFTED_SRC})
 target_include_directories(main PRIVATE ${RT} ${SDL2_DIR}/include)
 # ARMv8.2 (LSE atomics for the guest's lock-prefixed instructions); native ELF TLS (Android 10+)
-target_compile_options(main PRIVATE -O2 -fno-strict-aliasing -march=armv8.2-a -fno-emulated-tls)
+# W3_TSO: shared guest memory accesses as acquire loads / release stores (LDAPR/STLR, armv8.3 RCpc): x86 code relies on
+# its strong ordering (job queues, lock-free lists, the video decoder threads); without it the game crashes at random
+target_compile_options(main PRIVATE -O2 -fno-strict-aliasing -march=armv8.4-a -fno-emulated-tls -DW3_TSO)
 set_source_files_properties(${LIFTED_SRC} PROPERTIES COMPILE_OPTIONS "-w")
 target_link_libraries(main SDL2 log android dl)
 
