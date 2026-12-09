@@ -62,6 +62,12 @@ extern "C" JNIEXPORT void JNICALL Java_org_w3native_GameActivity_nativePad(JNIEn
 	rt::pad.packet++;
 }
 
+#ifdef W3_BUILD
+#define W3_BUILD_STR W3_BUILD
+#else
+#define W3_BUILD_STR "?"
+#endif
+
 extern "C" int SDL_main(int argc, char** argv)
 {
 	struct sigaction sa{};
@@ -86,7 +92,7 @@ extern "C" int SDL_main(int argc, char** argv)
 	setenv("DXVK_STATE_CACHE_PATH", rt::config.dataRoot.c_str(), 1);
 	setenv("DXVK_SHADER_CACHE_PATH", rt::config.dataRoot.c_str(), 1);   // compiled pipelines survive restarts
 	setenv("DXVK_LOG_LEVEL", "info", 0);
-	rt::log("Witcher 3 Native: game %s, data %s, driver %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str(),
+	rt::log("Witcher 3 Native " W3_BUILD_STR ": game %s, data %s, driver %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str(),
 		rt::config.vkDriver.empty() ? "system" : rt::config.vkDriver.c_str());
 	return rt::runGame();
 }

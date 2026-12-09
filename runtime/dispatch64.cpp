@@ -57,7 +57,9 @@ static void callImport(CPU* c, imports::Entry* en)
 	rec = {en->name.c_str(), guest::load<uint64_t>(c->r[RSP]), c->r[RCX], c->r[RDX], 0};
 	imports::Entry* prev = imports::current;
 	imports::current = en;
-	if (config.traceImports) log("[imp] %s!%s(%llx, %llx, %llx, %llx)", en->dll.c_str(), en->name.c_str(),
+	bool traceThis = false;
+	{ ThreadCtx& t = thisThread(); if (t.traceLeft > 0) { t.traceLeft--; traceThis = true; } }
+	if (config.traceImports || traceThis) log("[imp] %s!%s(%llx, %llx, %llx, %llx)", en->dll.c_str(), en->name.c_str(),
 		(unsigned long long)c->r[RCX], (unsigned long long)c->r[RDX], (unsigned long long)c->r[R8], (unsigned long long)c->r[R9]);
 	if (en->fn) en->fn(c);
 	else
@@ -67,6 +69,7 @@ static void callImport(CPU* c, imports::Entry* en)
 		c->r[RAX] = 0;
 	}
 	rec.ret = c->r[RAX];
+	if (traceThis) log("[imp]   -> %llx (from %llx)", (unsigned long long)c->r[RAX], (unsigned long long)rec.caller);
 	imports::current = prev;
 	c->r[RSP] += 8;
 }

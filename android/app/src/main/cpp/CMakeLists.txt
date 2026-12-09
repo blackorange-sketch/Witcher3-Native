@@ -35,3 +35,12 @@ if(ADRENOTOOLS_DIR)
   # (and miss the compiler cache for all of it)
   set_source_files_properties(${RT}/d3d11_64.cpp PROPERTIES COMPILE_DEFINITIONS W3_ADRENOTOOLS=1)
 endif()
+
+# the commit in the log's first line (CI sets GITHUB_SHA)
+if(DEFINED ENV{GITHUB_SHA})
+  string(SUBSTRING "$ENV{GITHUB_SHA}" 0 7 W3_BUILD_SHA)
+else()
+  set(W3_BUILD_SHA "local")
+endif()
+# only this file: the lifted code keeps its compiler cache
+set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/main_android.cpp PROPERTIES COMPILE_DEFINITIONS W3_BUILD="${W3_BUILD_SHA}")

@@ -123,6 +123,7 @@ void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp, ui
 	}
 	auto* f = new File(); f->fd = fd; f->path = hp;
 	f->overlapped = (attrs & 0x40000000) != 0;
+	if (hp.find(".w3strings") != std::string::npos) thisThread().traceLeft = 60;   // what the game then does with the strings file
 	uint64_t n;
 	{ std::lock_guard<std::mutex> l(io.mu); n = io.opens++; io.lastOpen = win; io.openUs += nowUs() - t0; }
 	if (n < 300 || n % 200 == 0) log("open #%llu %s", (unsigned long long)n, win.c_str());   // start-up progress
