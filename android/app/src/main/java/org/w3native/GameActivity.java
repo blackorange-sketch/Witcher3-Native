@@ -64,7 +64,8 @@ public class GameActivity extends SDLActivity {
             java.util.Locale.getDefault().getLanguage(), getIntent().getBooleanExtra("pad", true) ? "1" : "0",
             getIntent().getBooleanExtra("video", false) ? "1" : "0",
             str(getIntent().getStringExtra("lang")), str(getIntent().getStringExtra("speech")),
-            Integer.toString(getIntent().getIntExtra("scale", 100)) };
+            Integer.toString(getIntent().getIntExtra("scale", 100)),
+            getIntent().getBooleanExtra("onecore", false) ? "1" : "0" };
     }
 
     private static String str(String s) {

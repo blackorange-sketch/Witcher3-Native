@@ -61,8 +61,17 @@ inline void* host(uint64_t a) { return (void*)(uintptr_t)a; }
 // Memory model (docs/PLAN.md): accesses through rsp are the thread's own stack (GL/SL); the rest (G/S) may be shared
 // between threads. Both are plain for now; the TSO mode turns G/S into acquire loads / release stores (LDAPR/STLR).
 #ifdef W3_TSO
-template <class T> inline T g_ld(uint64_t a) { if (a & (sizeof(T) - 1)) return guest::load<T>(a); return __atomic_load_n((T*)(uintptr_t)a, __ATOMIC_ACQUIRE); }
-template <class T> inline void g_st(uint64_t a, T v) { if (a & (sizeof(T) - 1)) guest::store<T>(a, v); else __atomic_store_n((T*)(uintptr_t)a, v, __ATOMIC_RELEASE); }
+// misaligned (packed structures): a plain access with a fence on the ordering side
+template <class T> inline T g_ld(uint64_t a)
+{
+	if (a & (sizeof(T) - 1)) { T v = guest::load<T>(a); __atomic_thread_fence(__ATOMIC_ACQUIRE); return v; }
+	return __atomic_load_n((T*)(uintptr_t)a, __ATOMIC_ACQUIRE);
+}
+template <class T> inline void g_st(uint64_t a, T v)
+{
+	if (a & (sizeof(T) - 1)) { __atomic_thread_fence(__ATOMIC_RELEASE); guest::store<T>(a, v); }
+	else __atomic_store_n((T*)(uintptr_t)a, v, __ATOMIC_RELEASE);
+}
 #else
 template <class T> inline T g_ld(uint64_t a) { return guest::load<T>(a); }
 template <class T> inline void g_st(uint64_t a, T v) { guest::store<T>(a, v); }

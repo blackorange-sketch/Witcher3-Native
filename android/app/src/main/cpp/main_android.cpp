@@ -1,5 +1,6 @@
 // Android entry point: SDLActivity (GameActivity) calls SDL_main on its own thread with the game folder as argument.
 #include <SDL2/SDL_main.h>
+#include <sched.h>
 #include <jni.h>
 #include <dlfcn.h>
 #include <signal.h>
@@ -88,6 +89,16 @@ extern "C" int SDL_main(int argc, char** argv)
 	if (argc > 8) rt::config.textLang = argv[8];                  // the launcher's language choices ("" = automatic)
 	if (argc > 9) rt::config.speechLang = argv[9];
 	if (argc > 10) rt::config.renderScale = atoi(argv[10]);       // percent of the screen resolution
+	if (argc > 11 && argv[11][0] == '1')
+	{
+		// diagnosis: every thread on one big core (threads made later inherit it). On one core a reordering of memory
+		// accesses between threads cannot show; if the random crashes stop, the cause is the memory model
+		cpu_set_t set;
+		CPU_ZERO(&set);
+		CPU_SET(7, &set);
+		int r = sched_setaffinity(0, sizeof set, &set);
+		rt::log("one CPU core: %s", r == 0 ? "on" : "failed");
+	}
 	mkdir(rt::config.dataRoot.c_str(), 0755);
 	rt::logFile = fopen((rt::config.dataRoot + "/w3.log").c_str(), "w");
 	// DXVK: its log and caches next to ours

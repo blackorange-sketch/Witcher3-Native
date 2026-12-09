@@ -29,6 +29,7 @@ public class LauncherActivity extends Activity {
     private android.widget.CheckBox turnip;
     private android.widget.CheckBox padBox;
     private android.widget.CheckBox videoBox;
+    private android.widget.CheckBox oneCoreBox;
     private android.widget.Spinner textLang, speechLang, scaleBox;
     private static final int[] SCALES = { 100, 90, 75, 66, 50 };
 
@@ -227,6 +228,10 @@ public class LauncherActivity extends Activity {
         videoBox.setText("Videos, menu background (experimental) / Відео, фон меню (експериментально)");
         videoBox.setChecked(getSharedPreferences("w3", MODE_PRIVATE).getBoolean("video", false));
         l.addView(videoBox);
+        oneCoreBox = new android.widget.CheckBox(this);
+        oneCoreBox.setText("Debug: one CPU core (slow) / Діагностика: одне ядро (повільно)");
+        oneCoreBox.setChecked(getSharedPreferences("w3", MODE_PRIVATE).getBoolean("onecore", false));
+        l.addView(oneCoreBox);
         textLang = new android.widget.Spinner(this);
         l.addView(labeled("Text language / Мова тексту", textLang));
         speechLang = new android.widget.Spinner(this);
@@ -372,6 +377,8 @@ public class LauncherActivity extends Activity {
         i.putExtra("pad", padBox.isChecked());
         getSharedPreferences("w3", MODE_PRIVATE).edit().putBoolean("video", videoBox.isChecked()).apply();
         i.putExtra("video", videoBox.isChecked());
+        getSharedPreferences("w3", MODE_PRIVATE).edit().putBoolean("onecore", oneCoreBox.isChecked()).apply();
+        i.putExtra("onecore", oneCoreBox.isChecked());
         String tl = textLang.getSelectedItem() == null ? "Auto" : textLang.getSelectedItem().toString();
         String sl = speechLang.getSelectedItem() == null ? "Auto" : speechLang.getSelectedItem().toString();
         int sc = SCALES[Math.max(0, scaleBox.getSelectedItemPosition())];
