@@ -37,9 +37,10 @@ void onProf(int, siginfo_t*, void* uc)
 	// stopped in a system call (futex, ioctl, poll...): the instruction before the pc is the call itself
 	bool wait = false;
 #if defined(__aarch64__)
-	if (pc >= 4 && (pc & 3) == 0) wait = *(const uint32_t*)(uintptr_t)(pc - 4) == 0xd4000001u;   // svc #0
+	// (a blocking call the signal interrupts is restarted: the kernel puts the pc back on the svc itself)
+	if (pc >= 4 && (pc & 3) == 0) wait = *(const uint32_t*)(uintptr_t)(pc - 4) == 0xd4000001u || *(const uint32_t*)(uintptr_t)pc == 0xd4000001u;   // svc #0
 #elif defined(__x86_64__)
-	if (pc >= 2) wait = *(const uint16_t*)(uintptr_t)(pc - 2) == 0x050f;                           // syscall
+	if (pc >= 2) wait = *(const uint16_t*)(uintptr_t)(pc - 2) == 0x050f || *(const uint16_t*)(uintptr_t)pc == 0x050f;   // syscall
 #endif
 	size_t i = head.fetch_add(1, std::memory_order_relaxed);
 	ring[i % RING] = {pc, (int)syscall(SYS_gettid), wait};
