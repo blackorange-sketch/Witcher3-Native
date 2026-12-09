@@ -14,7 +14,21 @@ static std::vector<ModuleTable>& tables() { static std::vector<ModuleTable> v; r
 
 bool liftedModule(const std::string& name) { for (auto& m : tables()) if (m.name == name) return true; return false; }
 
+// a direct-mapped cache in front of the binary search: polymorphic call sites miss their own cache all the time
+// (the main thread spent an eighth of its work in the search). The entries are immutable, so one atomic pointer
+// per slot is enough; a slot holds whatever target hashed there last.
+static std::atomic<const LiftedEntry*> hot[1 << 16];
+static const LiftedEntry* searchEntry(uint64_t addr);
 const LiftedEntry* liftedEntryAt(uint64_t addr)
+{
+	auto& slot = hot[((addr >> 4) ^ (addr >> 20)) & 0xffff];
+	const LiftedEntry* e = slot.load(std::memory_order_acquire);
+	if (e && e->addr == addr) return e;
+	e = searchEntry(addr);
+	if (e) slot.store(e, std::memory_order_release);
+	return e;
+}
+static const LiftedEntry* searchEntry(uint64_t addr)
 {
 	for (auto& m : tables())
 	{

@@ -20,7 +20,7 @@
 
 namespace
 {
-struct Sample { uint64_t pc; int tid; };
+struct Sample { uint64_t pc; int tid; bool wait; };
 constexpr size_t RING = 1 << 16;
 Sample ring[RING];
 std::atomic<size_t> head{0};
@@ -34,8 +34,15 @@ void onProf(int, siginfo_t*, void* uc)
 #else
 	uint64_t pc = 0;
 #endif
+	// stopped in a system call (futex, ioctl, poll...): the instruction before the pc is the call itself
+	bool wait = false;
+#if defined(__aarch64__)
+	if (pc >= 4 && (pc & 3) == 0) wait = *(const uint32_t*)(uintptr_t)(pc - 4) == 0xd4000001u;   // svc #0
+#elif defined(__x86_64__)
+	if (pc >= 2) wait = *(const uint16_t*)(uintptr_t)(pc - 2) == 0x050f;                           // syscall
+#endif
 	size_t i = head.fetch_add(1, std::memory_order_relaxed);
-	ring[i % RING] = {pc, (int)syscall(SYS_gettid)};
+	ring[i % RING] = {pc, (int)syscall(SYS_gettid), wait};
 }
 
 std::string name(uint64_t pc)
@@ -115,10 +122,16 @@ void startProfiler()
 			for (size_t i = done; i < end; i++)
 			{
 				const Sample& s = ring[i % RING];
-				auto it = names.find(s.pc);
-				if (it == names.end()) it = names.emplace(s.pc, name(s.pc)).first;
-				overall[it->second]++;
-				perThread[s.tid][it->second]++;
+				std::string nm;
+				if (s.wait) nm = "syscall";
+				else
+				{
+					auto it = names.find(s.pc);
+					if (it == names.end()) it = names.emplace(s.pc, name(s.pc)).first;
+					nm = it->second;
+				}
+				overall[nm]++;
+				perThread[s.tid][nm]++;
 				threadTotal[s.tid]++;
 			}
 			done = end;

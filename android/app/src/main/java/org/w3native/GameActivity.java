@@ -88,7 +88,9 @@ public class GameActivity extends SDLActivity {
             str(getIntent().getStringExtra("lang")), str(getIntent().getStringExtra("speech")),
             str(getIntent().getStringExtra("res")),
             getIntent().getBooleanExtra("onecore", false) ? "1" : "0",
-            getIntent().getBooleanExtra("profile", false) ? "1" : "0" };
+            getIntent().getBooleanExtra("profile", false) ? "1" : "0",
+            getIntent().getBooleanExtra("hud", false) ? "1" : "0",
+            getIntent().getBooleanExtra("relaxed", true) ? "1" : "0" };
     }
 
     private static String str(String s) {
