@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <vector>
 
 #include "imports64.h"
 #include "rt64.h"
@@ -96,7 +97,78 @@ IMPORT_AS(XINPUT1_3, XInputGetState, "#2") { ret(c, 1167); }   // XInputGetState
 IMPORT_AS(XINPUT1_3, XInputSetState, "#3") { ret(c, 1167); }   // XInputSetState
 
 // ---- DINPUT8
-IMPORT(DINPUT8, DirectInput8Create) { if (arg(c, 3)) guest::store<uint64_t>(arg(c, 3), 0); ret(c, 0x80004005u); }
+// A DirectInput with no game controllers: keyboard and mouse devices exist but report nothing (input on
+// Android comes through the window messages). Objects are guest memory whose vtables point at host stubs.
+namespace dinput
+{
+uint64_t vtable(const char* iface, const std::vector<imports::HostFn>& fns)
+{
+	uint64_t* t = (uint64_t*)calloc(fns.size(), 8);
+	for (size_t i = 0; i < fns.size(); i++) t[i] = imports::addDynamic("dinput8", std::string(iface) + "#" + std::to_string(i), fns[i], 0);
+	return (uint64_t)(uintptr_t)t;
+}
+uint64_t object(uint64_t vt) { uint64_t* o = (uint64_t*)calloc(2, 8); o[0] = vt; return (uint64_t)(uintptr_t)o; }
+void ok(CPU* c) { ret(c, 0); }
+void one(CPU* c) { ret(c, 1); }
+void notImpl(CPU* c) { ret(c, 0x80004001u); }   // E_NOTIMPL
+uint64_t deviceVtbl()
+{
+	static uint64_t vt = vtable("IDirectInputDevice8W", {
+		notImpl, one, one,                                                    // QueryInterface, AddRef, Release
+		[](CPU* c) {                                                          // GetCapabilities(DIDEVCAPS*)
+			uint8_t* caps = ptr<uint8_t>(arg(c, 1));
+			uint32_t size = *(uint32_t*)caps;
+			memset(caps + 4, 0, size > 4 ? size - 4 : 0);
+			*(uint32_t*)(caps + 4) = 1;                                       // DIDC_ATTACHED
+			ret(c, 0);
+		},
+		ok,                                                                   // EnumObjects
+		[](CPU* c) {                                                          // GetProperty(guid, DIPROPHEADER*)
+			uint8_t* h = ptr<uint8_t>(arg(c, 2));
+			uint32_t size = *(uint32_t*)h, hdr = *(uint32_t*)(h + 4);
+			if (size > hdr) memset(h + hdr, 0, size - hdr);
+			ret(c, 0);
+		},
+		ok, ok, ok,                                                           // SetProperty, Acquire, Unacquire
+		[](CPU* c) { memset(ptr<void>(arg(c, 2)), 0, (size_t)(uint32_t)arg(c, 1)); ret(c, 0); },   // GetDeviceState
+		[](CPU* c) { if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), 0); ret(c, 0); },          // GetDeviceData
+		ok, ok, ok,                                                           // SetDataFormat, SetEventNotification, SetCooperativeLevel
+		notImpl,                                                              // GetObjectInfo
+		[](CPU* c) {                                                          // GetDeviceInfo(DIDEVICEINSTANCEW*)
+			uint8_t* d = ptr<uint8_t>(arg(c, 1));
+			uint32_t size = *(uint32_t*)d;
+			memset(d + 4, 0, size > 4 ? size - 4 : 0);
+			ret(c, 0);
+		},
+		ok, ok,                                                               // RunControlPanel, Initialize
+		notImpl, ok, notImpl, notImpl, notImpl, ok, notImpl,                  // CreateEffect .. Escape
+		ok, notImpl, ok, notImpl, notImpl, notImpl, notImpl,                  // Poll .. GetImageInfo
+	});
+	return vt;
+}
+uint64_t inputVtbl()
+{
+	static uint64_t vt = vtable("IDirectInput8W", {
+		notImpl, one, one,                                                    // QueryInterface, AddRef, Release
+		[](CPU* c) {                                                          // CreateDevice(guid, out, outer)
+			guest::store<uint64_t>(arg(c, 2), object(deviceVtbl()));
+			ret(c, 0);
+		},
+		ok,                                                                   // EnumDevices: no devices beyond keyboard/mouse
+		[](CPU* c) { ret(c, 1); },                                            // GetDeviceStatus: S_FALSE (not attached)
+		ok, ok,                                                               // RunControlPanel, Initialize
+		[](CPU* c) { ret(c, 0x80040154u); },                                  // FindDevice: not found
+		ok, ok,                                                               // EnumDevicesBySemantics, ConfigureDevices
+	});
+	return vt;
+}
+}
+IMPORT(DINPUT8, DirectInput8Create)
+{
+	log("DirectInput8Create: keyboard/mouse only, no game controllers");
+	guest::store<uint64_t>(arg(c, 3), dinput::object(dinput::inputVtbl()));
+	ret(c, 0);
+}
 
 // ---- WS2_32
 IMPORT(WS2_32, WSAStartup)

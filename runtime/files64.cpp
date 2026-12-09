@@ -5,8 +5,10 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
+#include <map>
 #include <mutex>
 
 #include "imports64.h"
@@ -35,6 +37,7 @@ struct Mapping : Object
 {
 	int fd = -1;
 	uint64_t size = 0;
+	bool shared = false;   // pagefile-backed: views share the memory
 	Mapping() : Object(KMapping) {}
 };
 
@@ -438,8 +441,37 @@ IMPORT(KERNEL32, GetVolumeInformationW)
 }
 
 // ---- file mappings: read-only views of whole files (mmap)
+// INVALID_HANDLE_VALUE: memory backed by the paging file, shared between views (and by name)
+static uint64_t anonMapping(uint64_t size, const std::string& name)
+{
+	static std::mutex mu;
+	static std::map<std::string, Mapping*> named;
+	std::lock_guard<std::mutex> l(mu);
+	if (!name.empty())
+		if (auto it = named.find(name); it != named.end()) { setLastError(183); return newHandle(it->second); }   // ERROR_ALREADY_EXISTS
+	int fd = (int)syscall(__NR_memfd_create, "w3map", 0);   // Android has no /tmp
+	if (fd < 0)
+	{
+		std::string path = std::string(getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp") + "/w3mapXXXXXX";
+		fd = mkstemp(&path[0]);
+		if (fd < 0) { setLastError(8); return 0; }
+		unlink(path.c_str());
+	}
+	if (ftruncate(fd, (off_t)size)) { close(fd); setLastError(8); return 0; }
+	auto* m = new Mapping();
+	m->fd = fd; m->size = size; m->shared = true;
+	if (!name.empty()) named[name] = m;
+	setLastError(0);
+	return newHandle(m);
+}
 IMPORT(KERNEL32, CreateFileMappingW)
 {
+	if (arg(c, 0) == ~0ull)
+	{
+		uint64_t size = ((uint64_t)(uint32_t)arg(c, 3) << 32) | (uint32_t)arg(c, 4);
+		ret(c, anonMapping(size, arg(c, 5) ? narrow(wstr(arg(c, 5))) : ""));
+		return;
+	}
 	File* f = fileOf(arg(c, 0));
 	if (!f) { setLastError(6); ret(c, 0); return; }
 	auto* m = new Mapping();
@@ -450,14 +482,23 @@ IMPORT(KERNEL32, CreateFileMappingW)
 	if (!m->size) m->size = st.st_size;
 	ret(c, newHandle(m));
 }
-IMPORT(KERNEL32, CreateFileMappingA) { imp_KERNEL32_CreateFileMappingW(c); }
+IMPORT(KERNEL32, CreateFileMappingA)
+{
+	if (arg(c, 0) == ~0ull)
+	{
+		uint64_t size = ((uint64_t)(uint32_t)arg(c, 3) << 32) | (uint32_t)arg(c, 4);
+		ret(c, anonMapping(size, arg(c, 5) ? std::string(ptr<const char>(arg(c, 5))) : ""));
+		return;
+	}
+	imp_KERNEL32_CreateFileMappingW(c);
+}
 IMPORT(KERNEL32, MapViewOfFile)
 {
 	auto* m = (Mapping*)getHandle(arg(c, 0), KMapping);
 	if (!m) { setLastError(6); ret(c, 0); return; }
 	uint64_t off = ((uint64_t)(uint32_t)arg(c, 2) << 32) | (uint32_t)arg(c, 3), size = arg(c, 4);
 	if (!size) size = m->size - off;
-	void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE, m->fd, (off_t)off);
+	void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, m->shared ? MAP_SHARED : MAP_PRIVATE, m->fd, (off_t)off);
 	ret(c, p == MAP_FAILED ? 0 : (uint64_t)(uintptr_t)p);
 }
 IMPORT(KERNEL32, UnmapViewOfFile) { ret(c, 1); }
