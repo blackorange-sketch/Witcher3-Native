@@ -27,6 +27,8 @@ struct Config
 	std::string locale;                     // the device language (ISO 639-1, e.g. "ru"): picks the game's text/speech language
 	bool skipVideos = true;                 // .usm videos (CRI Sofdec) are reported missing: their decoder crashes for now (W3_VIDEOS=1 plays them)
 	std::string gameLang = "en";
+	std::string textLang, speechLang;       // chosen in the launcher ("" = automatic)
+	int renderScale = 100;                  // the game's resolution, percent of the screen's
 	std::string gameArgs;                   // added to the game's command line (-lang RU -speech RU)            // the text language chosen for the game (lower case): what Windows locale calls report
 };
 void prepareUserSettings();                  // user.settings: language from the installed files, resolution = the screen

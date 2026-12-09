@@ -85,6 +85,9 @@ extern "C" int SDL_main(int argc, char** argv)
 	rt::config.locale = argc > 5 ? argv[5] : "";
 	rt::pad.connected = argc > 6 && argv[6][0] == '1';   // the on-screen pad
 	rt::config.skipVideos = !(argc > 7 && argv[7][0] == '1');   // the launcher's "videos" box
+	if (argc > 8) rt::config.textLang = argv[8];                  // the launcher's language choices ("" = automatic)
+	if (argc > 9) rt::config.speechLang = argv[9];
+	if (argc > 10) rt::config.renderScale = atoi(argv[10]);       // percent of the screen resolution
 	mkdir(rt::config.dataRoot.c_str(), 0755);
 	rt::logFile = fopen((rt::config.dataRoot + "/w3.log").c_str(), "w");
 	// DXVK: its log and caches next to ours

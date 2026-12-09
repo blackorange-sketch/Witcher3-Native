@@ -1323,7 +1323,7 @@ TableInfo findTable(Reader& r, const std::vector<Ins>& run, unsigned jmpReg)
 	if (!regInfo(jmpReg, jr)) return ti;
 	int n = (int)run.size();
 	int addAt = -1, loadAt = -1;
-	int idxReg = -1, baseReg = -1;
+	int idxReg = -1, baseReg = -1, loadBase = -1;
 	uint64_t tableRva = 0;
 	for (int k = n - 1; k >= 0 && k >= n - 12; k--)
 	{
@@ -1339,14 +1339,29 @@ TableInfo findTable(Reader& r, const std::vector<Ins>& run, unsigned jmpReg)
 		{
 			RegInfo a, mb, mi;
 			const auto& m = x.operands[1].mem;
-			if (regInfo(x.operands[0].reg, a) && a.idx == jr.idx && m.scale == 4 && regInfo(m.base, mb) && mb.idx == baseReg && regInfo(m.index, mi))
+			if (regInfo(x.operands[0].reg, a) && a.idx == jr.idx && m.scale == 4 && regInfo(m.base, mb) && regInfo(m.index, mi))
 			{
-				loadAt = k; idxReg = mi.idx; tableRva = (uint64_t)m.disp;
+				loadAt = k; idxReg = mi.idx; tableRva = (uint64_t)m.disp; loadBase = mb.idx;
 			}
 			continue;
 		}
 	}
 	if (loadAt < 0) return ti;
+	// the table may be read through another copy of the image base than the one added
+	// ("lea rcx, [rip - X]; ...; mov ecx, [rcx + rax*4 + table]; lea rax, [rip - Y]; add rcx, rax; jmp rcx")
+	if (loadBase != baseReg)
+	{
+		bool addBaseOk = false;
+		for (int k = addAt - 1; k > loadAt; k--)
+		{
+			const cs_x86& x = run[k].x;
+			RegInfo a;
+			if (run[k].id == X86_INS_LEA && x.operands[0].type == X86_OP_REG && x.operands[1].mem.base == X86_REG_RIP && regInfo(x.operands[0].reg, a) &&
+				a.idx == baseReg && run[k].next + (uint64_t)x.operands[1].mem.disp == base) { addBaseOk = true; break; }
+		}
+		if (!addBaseOk) return ti;
+		baseReg = loadBase;   // from here on: the register the table is read through
+	}
 	// base register really holds the image base; the bound comes from "cmp idx, n; ja", where the compared register
 	// may be a copy of the index (cmp edx, 0x13; ja ...; movsxd rax, edx)
 	bool baseOk = false;

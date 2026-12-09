@@ -29,6 +29,62 @@ public class LauncherActivity extends Activity {
     private android.widget.CheckBox turnip;
     private android.widget.CheckBox padBox;
     private android.widget.CheckBox videoBox;
+    private android.widget.Spinner textLang, speechLang, scaleBox;
+    private static final int[] SCALES = { 100, 90, 75, 66, 50 };
+
+    // the languages installed: <game>/content/content0/<xx>.w3strings (text) and <xx>pc.w3speech (voices)
+    static List<String> languages(String game, String suffix) {
+        List<String> out = new ArrayList<>();
+        File[] fs = new File(game, "content/content0").listFiles();
+        if (fs != null) for (File f : fs) {
+            String n = f.getName().toLowerCase();
+            if (n.endsWith(suffix) && n.length() > suffix.length()) out.add(n.substring(0, n.length() - suffix.length()).toUpperCase());
+        }
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    private void fillSpinner(android.widget.Spinner sp, List<String> items, String saved) {
+        android.widget.ArrayAdapter<String> a = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sp.setAdapter(a);
+        int i = items.indexOf(saved);
+        sp.setSelection(i < 0 ? 0 : i);
+    }
+
+    // language and resolution choices for the game folder in the path box
+    private void updateOptions() {
+        SharedPreferences prefs = getSharedPreferences("w3", MODE_PRIVATE);
+        String game = path.getText().toString().trim();
+        List<String> t = new ArrayList<>(); t.add("Auto");
+        t.addAll(languages(game, ".w3strings"));
+        List<String> v = new ArrayList<>(); v.add("Auto");
+        v.addAll(languages(game, "pc.w3speech"));
+        fillSpinner(textLang, t, prefs.getString("lang", "Auto"));
+        fillSpinner(speechLang, v, prefs.getString("speech", "Auto"));
+        android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(m);
+        int w = Math.max(m.widthPixels, m.heightPixels), h = Math.min(m.widthPixels, m.heightPixels);
+        List<String> r = new ArrayList<>();
+        for (int sc : SCALES) r.add(sc + "%  (" + (w * sc / 100 & ~1) + "x" + (h * sc / 100 & ~1) + ")");
+        android.widget.ArrayAdapter<String> a = new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_item, r);
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        scaleBox.setAdapter(a);
+        int sel = 0, saved = prefs.getInt("scale", 100);
+        for (int i = 0; i < SCALES.length; i++) if (SCALES[i] == saved) sel = i;
+        scaleBox.setSelection(sel);
+    }
+
+    private LinearLayout labeled(String label, android.view.View v) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(label);
+        row.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(v, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 2));
+        return row;
+    }
 
     // a Turnip driver the user put into <game>/w3native/driver/: an adrenotools .zip or the .so itself
     static File findDriver(String game) {
@@ -171,6 +227,12 @@ public class LauncherActivity extends Activity {
         videoBox.setText("Videos, menu background (experimental) / Відео, фон меню (експериментально)");
         videoBox.setChecked(getSharedPreferences("w3", MODE_PRIVATE).getBoolean("video", false));
         l.addView(videoBox);
+        textLang = new android.widget.Spinner(this);
+        l.addView(labeled("Text language / Мова тексту", textLang));
+        speechLang = new android.widget.Spinner(this);
+        l.addView(labeled("Voices / Озвучка", speechLang));
+        scaleBox = new android.widget.Spinner(this);
+        l.addView(labeled("Resolution / Роздільність", scaleBox));
         status = new TextView(this);
         l.addView(status);
         // the end of the last run's log (and a Java failure, if any): what happened, without a cable
@@ -198,6 +260,7 @@ public class LauncherActivity extends Activity {
         }
         showLastLog();
         updateDriverBox();
+        updateOptions();
         // the saved folder is gone (or there is none yet): look for the game once
         if (!scanned && findChild(new File(path.getText().toString().trim()), "bin/x64/witcher3.exe") == null) scan(false);
     }
@@ -309,6 +372,13 @@ public class LauncherActivity extends Activity {
         i.putExtra("pad", padBox.isChecked());
         getSharedPreferences("w3", MODE_PRIVATE).edit().putBoolean("video", videoBox.isChecked()).apply();
         i.putExtra("video", videoBox.isChecked());
+        String tl = textLang.getSelectedItem() == null ? "Auto" : textLang.getSelectedItem().toString();
+        String sl = speechLang.getSelectedItem() == null ? "Auto" : speechLang.getSelectedItem().toString();
+        int sc = SCALES[Math.max(0, scaleBox.getSelectedItemPosition())];
+        getSharedPreferences("w3", MODE_PRIVATE).edit().putString("lang", tl).putString("speech", sl).putInt("scale", sc).apply();
+        i.putExtra("lang", tl.equals("Auto") ? "" : tl);
+        i.putExtra("speech", sl.equals("Auto") ? "" : sl);
+        i.putExtra("scale", sc);
         i.putExtra("game", game);
         i.putExtra("data", game + "/w3native");
         startActivity(i);

@@ -156,8 +156,10 @@ void prepareUserSettings()
 	auto speech = languages(content0, "pc.w3speech");
 	std::string loc = lower(config.locale.substr(0, 2));
 	std::string t = pick(text, ini.get("Localization", "TextLanguage"), loc);
+	if (!config.textLang.empty() && text.count(lower(config.textLang))) t = text.at(lower(config.textLang));
 	// speech in the text language when it is installed (a Russian install: RU text and RU voices)
 	std::string s = speech.count(lower(t)) ? speech.at(lower(t)) : pick(speech, ini.get("Localization", "SpeechLanguage"), lower(t));
+	if (!config.speechLang.empty() && speech.count(lower(config.speechLang))) s = speech.at(lower(config.speechLang));
 	// the game starts with the Requested* languages and writes TextLanguage/SpeechLanguage from them
 	if (!t.empty()) { ini.set("Localization", "TextLanguage", t); ini.set("Localization", "RequestedTextLanguage", t); config.gameLang = lower(t); }
 	// user.settings alone does not choose the language here (the game left its variables empty and took EN); its
@@ -171,6 +173,7 @@ void prepareUserSettings()
 
 	int w, h;
 	wsi::displaySize(w, h);
+	if (config.renderScale > 0 && config.renderScale < 100) { w = w * config.renderScale / 100 & ~1; h = h * config.renderScale / 100 & ~1; }
 	ini.set("Viewport", "Resolution", std::to_string(w) + "x" + std::to_string(h));
 	if (ini.get("Viewport", "FullScreenMode").empty()) ini.set("Viewport", "FullScreenMode", "2");
 	ini.save(path);

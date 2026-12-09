@@ -62,6 +62,12 @@ public class GameActivity extends SDLActivity {
         String driver = getIntent().getStringExtra("driver");
         return new String[] { game, data, getApplicationInfo().nativeLibraryDir, driver == null ? "" : driver,
             java.util.Locale.getDefault().getLanguage(), getIntent().getBooleanExtra("pad", true) ? "1" : "0",
-            getIntent().getBooleanExtra("video", false) ? "1" : "0" };
+            getIntent().getBooleanExtra("video", false) ? "1" : "0",
+            str(getIntent().getStringExtra("lang")), str(getIntent().getStringExtra("speech")),
+            Integer.toString(getIntent().getIntExtra("scale", 100)) };
+    }
+
+    private static String str(String s) {
+        return s == null ? "" : s;
     }
 }
