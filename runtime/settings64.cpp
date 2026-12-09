@@ -129,9 +129,11 @@ void prepareUserSettings()
 	auto speech = languages(content0, "pc.w3speech");
 	std::string loc = lower(config.locale.substr(0, 2));
 	std::string t = pick(text, ini.get("Localization", "TextLanguage"), loc);
-	std::string s = pick(speech, ini.get("Localization", "SpeechLanguage"), lower(t));
-	if (!t.empty()) { ini.set("Localization", "TextLanguage", t); config.gameLang = lower(t); }
-	if (!s.empty()) ini.set("Localization", "SpeechLanguage", s);
+	// speech in the text language when it is installed (a Russian install: RU text and RU voices)
+	std::string s = speech.count(lower(t)) ? upper(t) : pick(speech, ini.get("Localization", "SpeechLanguage"), lower(t));
+	// the game starts with the Requested* languages and writes TextLanguage/SpeechLanguage from them
+	if (!t.empty()) { ini.set("Localization", "TextLanguage", t); ini.set("Localization", "RequestedTextLanguage", t); config.gameLang = lower(t); }
+	if (!s.empty()) { ini.set("Localization", "SpeechLanguage", s); ini.set("Localization", "RequestedSpeechLanguage", s); }
 
 	int w, h;
 	wsi::displaySize(w, h);
@@ -141,6 +143,8 @@ void prepareUserSettings()
 
 	std::string have;
 	for (auto& l : text) have += l + " ";
+	have += "/ speech: ";
+	for (auto& l : speech) have += l + " ";
 	log("user.settings: text %s, speech %s (installed text: %s), resolution %dx%d", t.c_str(), s.c_str(), have.c_str(), w, h);
 }
 }

@@ -1385,6 +1385,17 @@ TableInfo findTable(Reader& r, const std::vector<Ins>& run, unsigned jmpReg)
 				bound = (int)x.operands[1].imm + (run[k + 1].id == X86_INS_JA ? 1 : 0);
 		}
 	}
+	// the copy may sit above the compare ("mov ebp, r8d; ...; cmp r8d, 0x44; ja; ...; movzx eax, byte [rcx + rbp + ...]"):
+	// a second look with every register known to hold the index
+	for (int k = loadAt - 1; bound < 0 && k >= 0 && k >= loadAt - 32; k--)
+	{
+		const Ins& i = run[k];
+		const cs_x86& x = i.x;
+		RegInfo a;
+		if (i.id == X86_INS_CMP && x.operands[0].type == X86_OP_REG && x.operands[1].type == X86_OP_IMM && regInfo(x.operands[0].reg, a) &&
+			(want >> a.idx & 1) && k + 1 < n && (run[k + 1].id == X86_INS_JA || run[k + 1].id == X86_INS_JAE))
+			bound = (int)x.operands[1].imm + (run[k + 1].id == X86_INS_JA ? 1 : 0);
+	}
 	int count = 0;
 	if (byteIdxReg >= 0)
 	{
