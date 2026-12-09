@@ -53,6 +53,8 @@ struct Ini
 {
 	struct Section { std::string name; std::vector<std::string> lines; };
 	std::vector<Section> sections;   // sections[0]: lines before the first [section]
+	bool utf16 = false;              // the file is UTF-16 LE (as the game may write it): kept so
+	size_t rawSize = 0;
 
 	void load(const std::string& path)
 	{
@@ -64,6 +66,16 @@ struct Ini
 		size_t n;
 		while ((n = fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
 		fclose(f);
+		rawSize = text.size();
+		// UTF-16 LE (BOM FF FE, or zero high bytes): to 8 bits (the file is ASCII text)
+		if ((text.size() >= 2 && (uint8_t)text[0] == 0xff && (uint8_t)text[1] == 0xfe) || (text.size() >= 2 && text[1] == 0 && text[0] != 0))
+		{
+			utf16 = true;
+			size_t st = (uint8_t)text[0] == 0xff ? 2 : 0;
+			std::string t8;
+			for (size_t k = st; k + 1 < text.size(); k += 2) t8 += text[k + 1] ? '?' : text[k];
+			text = t8;
+		}
 		size_t i = 0;
 		while (i < text.size())
 		{
@@ -91,9 +103,14 @@ struct Ini
 		}
 		return "";
 	}
+	// every section of that name (a file can repeat one; which the game reads is not known)
 	void set(const std::string& sec, const std::string& key, const std::string& value)
 	{
-		auto& s = section(sec);
+		section(sec);
+		for (auto& s2 : sections) if (&s2 != &sections[0] && lower(s2.name) == lower(sec)) setIn(s2, key, value);
+	}
+	void setIn(Section& s, const std::string& key, const std::string& value)
+	{
 		for (auto& l : s.lines)
 		{
 			size_t k = l.find('=');
@@ -106,13 +123,21 @@ struct Ini
 	}
 	void save(const std::string& path)
 	{
-		FILE* f = fopen(path.c_str(), "wb");
-		if (!f) { log("user.settings: cannot write %s", path.c_str()); return; }
+		std::string out;
 		for (size_t i = 0; i < sections.size(); i++)
 		{
-			if (i) fprintf(f, "[%s]\r\n", sections[i].name.c_str());
-			for (auto& l : sections[i].lines) fprintf(f, "%s\r\n", l.c_str());
+			if (i) out += "[" + sections[i].name + "]\r\n";
+			for (auto& l : sections[i].lines) out += l + "\r\n";
 		}
+		if (utf16)
+		{
+			std::string w = "\xff\xfe";
+			for (char ch : out) { w += ch; w += '\0'; }
+			out = w;
+		}
+		FILE* f = fopen(path.c_str(), "wb");
+		if (!f) { log("user.settings: cannot write %s", path.c_str()); return; }
+		fwrite(out.data(), 1, out.size(), f);
 		fclose(f);
 	}
 };
@@ -147,6 +172,14 @@ void prepareUserSettings()
 	for (auto& l : text) have += l.second + " ";
 	have += "/ speech: ";
 	for (auto& l : speech) have += l.second + " ";
+	{
+		std::string loc;
+		for (auto& l : ini.section("Localization").lines) if (!l.empty()) loc += l + "; ";
+		log("user.settings: %zu bytes%s, %zu sections, [Localization] %s", ini.rawSize, ini.utf16 ? " UTF-16" : "", ini.sections.size() - 1, loc.c_str());
+		int nl = 0;
+		for (auto& s2 : ini.sections) if (lower(s2.name) == "localization") nl++;
+		if (nl > 1) log("user.settings: %d [Localization] sections", nl);
+	}
 	log("user.settings: text %s, speech %s (installed text: %s), resolution %dx%d", t.c_str(), s.c_str(), have.c_str(), w, h);
 }
 }
