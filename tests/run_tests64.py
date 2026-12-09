@@ -163,6 +163,8 @@ for op in ["psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad
 for imm in [0x0c, 0x0d, 0x00, 0x01, 0x04, 0x08, 0x18, 0x38, 0x4c, 0x44]:
     T(f"pcmpistri {imm:#x}", "mov rsi, 0x20001000\nmovdqu xmm0, [rsi]\nmovdqu xmm1, [rsi+0x10]\npcmpistri xmm0, xmm1, " + str(imm), 0xc5 & ~0x04 & ~0x10, 1)
     T(f"pcmpistri strings {imm:#x}", "mov rax, 0x0000006f6c6c6568\nmovq xmm0, rax\nmov rax, 0x6c6c656820796568\nmov rdx, 0x000000006f6c6c6f\nmovq xmm1, rax\nmovq xmm2, rdx\npunpcklqdq xmm1, xmm2\npcmpistri xmm0, xmm1, " + str(imm), 0xc1, 1)
+for imm in [0, 1, 2, 3, 4, 8, 9, 10, 11]:
+    T(f"roundps/pd/ss/sd {imm}", LD + f"roundps xmm2, xmm0, {imm}\nroundpd xmm3, xmm1, {imm}\nroundss xmm0, xmm9, {imm}\nroundsd xmm1, [{F+0x48:#x}], {imm}" + ST)
 T("ldmxcsr stmxcsr", "mov dword [0x20000100], 0x1f80\nldmxcsr [0x20000100]\nstmxcsr [0x20000104]")
 
 # ---- Win64 calls between lifted functions (ABI mode): the callee keeps rbx/rbp/rsi/rdi/r12-r15 and clobbers the volatile

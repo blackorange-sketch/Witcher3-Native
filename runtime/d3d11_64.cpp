@@ -49,12 +49,65 @@ void createSwapChainForHwnd(CPU* c, uint64_t addr)
 	log("IDXGIFactory2::CreateSwapChainForHwnd -> %08x", (unsigned)hr);
 	c->r[RAX] = (uint32_t)hr;
 }
+// DXVK native's WCHAR is wchar_t (4 bytes); the game's is 2 bytes. Structures with WCHAR arrays are fetched into a
+// host buffer and converted: DXGI_ADAPTER_DESC(1/2) (Description[128]) and DXGI_OUTPUT_DESC (DeviceName[32]).
+void wcharsToGuest(uint8_t* dst, const uint8_t* src, size_t n)
+{
+	for (size_t i = 0; i < n; i++) { uint32_t ch; memcpy(&ch, src + 4 * i, 4); uint16_t w = ch > 0xffff ? '?' : (uint16_t)ch; memcpy(dst + 2 * i, &w, 2); }
+}
+template <int Extra> void adapterDesc(CPU* c, uint64_t addr)
+{
+	// host: 512 bytes of name, then the same fields as Windows after its 256 bytes
+	uint8_t host[512 + 64] = {};
+	using F = int32_t (*)(uint64_t, void*);
+	int32_t hr = ((F)(uintptr_t)addr)(arg(c, 0), host);
+	if (hr >= 0 && arg(c, 1))
+	{
+		uint8_t* g = ptr<uint8_t>(arg(c, 1));
+		wcharsToGuest(g, host, 128);
+		memcpy(g + 256, host + 512, 16 + 24 + 8 + Extra);   // ids, memory sizes, LUID (+ flags...)
+		log("IDXGIAdapter::GetDesc: %s, %llu MB video memory", narrowN((const char16_t*)g, 64).c_str(), (unsigned long long)(guest::load<uint64_t>(arg(c, 1) + 272) >> 20));
+	}
+	c->r[RAX] = (uint32_t)hr;
+}
+void outputDesc(CPU* c, uint64_t addr)
+{
+	uint8_t host[128 + 64] = {};
+	using F = int32_t (*)(uint64_t, void*);
+	int32_t hr = ((F)(uintptr_t)addr)(arg(c, 0), host);
+	if (hr >= 0 && arg(c, 1))
+	{
+		uint8_t* g = ptr<uint8_t>(arg(c, 1));
+		wcharsToGuest(g, host, 32);
+		memcpy(g + 64, host + 128, 32);   // RECT, AttachedToDesktop, Rotation, HMONITOR
+	}
+	c->r[RAX] = (uint32_t)hr;
+}
 void registerFactory(uint64_t f)
 {
 	if (!f) return;
 	uint64_t vt = guest::load<uint64_t>(f);
 	hostcall::addSpecial(guest::load<uint64_t>(vt + 8 * 10), createSwapChain);
 	hostcall::addSpecial(guest::load<uint64_t>(vt + 8 * 15), createSwapChainForHwnd);
+	// an adapter and an output of this factory, for their GetDesc methods
+	static bool once = false;
+	if (once) return;
+	using Enum = int32_t (*)(uint64_t, uint32_t, uint64_t*);
+	using Release = uint32_t (*)(uint64_t);
+	uint64_t adapter = 0;
+	if (((Enum)(uintptr_t)guest::load<uint64_t>(vt + 8 * 7))(f, 0, &adapter) < 0 || !adapter) return;
+	once = true;
+	uint64_t avt = guest::load<uint64_t>(adapter);
+	hostcall::addSpecial(guest::load<uint64_t>(avt + 8 * 8), adapterDesc<0>);
+	hostcall::addSpecial(guest::load<uint64_t>(avt + 8 * 10), adapterDesc<4>);
+	hostcall::addSpecial(guest::load<uint64_t>(avt + 8 * 11), adapterDesc<12>);
+	uint64_t output = 0;
+	if (((Enum)(uintptr_t)guest::load<uint64_t>(avt + 8 * 7))(adapter, 0, &output) >= 0 && output)
+	{
+		hostcall::addSpecial(guest::load<uint64_t>(guest::load<uint64_t>(output) + 8 * 7), outputDesc);
+		((Release)(uintptr_t)guest::load<uint64_t>(guest::load<uint64_t>(output) + 8 * 2))(output);
+	}
+	((Release)(uintptr_t)guest::load<uint64_t>(avt + 8 * 2))(adapter);
 }
 // ID3D11Device::CreateDeferredContext (27): deferred contexts are another class, with their own float methods
 void createDeferredContext(CPU* c, uint64_t addr)
@@ -94,6 +147,12 @@ IMPORT(D3D11, D3D11CreateDevice)
 	F f = d3d11Lib ? (F)dlsym(d3d11Lib, "D3D11CreateDevice") : nullptr;
 	if (!f) { log("D3D11CreateDevice: DXVK not available"); ret(c, 0x887a0004u); return; }
 	uint32_t flags = (uint32_t)arg(c, 3) & ~0x2u;   // no D3D11_CREATE_DEVICE_DEBUG
+	{
+		std::string lv;
+		for (uint32_t i = 0; i < (uint32_t)arg(c, 5) && arg(c, 4); i++) { char b[16]; snprintf(b, sizeof b, " %x", guest::load<uint32_t>(arg(c, 4) + 4 * i)); lv += b; }
+		log("D3D11CreateDevice(adapter %llx, driver %u, flags %x, levels%s, sdk %u, ppDevice %llx, ppContext %llx)", (unsigned long long)arg(c, 0), (unsigned)arg(c, 1),
+			(unsigned)arg(c, 3), lv.c_str(), (unsigned)arg(c, 6), (unsigned long long)arg(c, 7), (unsigned long long)arg(c, 9));
+	}
 	int32_t hr = f(arg(c, 0), (uint32_t)arg(c, 1), arg(c, 2), flags, arg(c, 4), (uint32_t)arg(c, 5), (uint32_t)arg(c, 6), arg(c, 7), arg(c, 8), arg(c, 9));
 	uint64_t dev = arg(c, 7) && hr >= 0 ? guest::load<uint64_t>(arg(c, 7)) : 0, ctx = arg(c, 9) && hr >= 0 ? guest::load<uint64_t>(arg(c, 9)) : 0;
 	if (hr >= 0) registerDevice(dev, ctx);

@@ -1177,6 +1177,18 @@ struct Gen
 		case X86_INS_MOVMSKPD:
 			e.line(e.wr(op(0), "(uint32_t)((" + X(op(1)) + ".q[0] >> 63) | ((" + X(op(1)) + ".q[1] >> 63) << 1))"));
 			break;
+		case X86_INS_ROUNDPS: case X86_INS_ROUNDPD: case X86_INS_ROUNDSS: case X86_INS_ROUNDSD:
+		{
+			// SSE4.1: imm bit 2 = MXCSR rounding, else bits 1:0 (nearest, down, up, toward zero)
+			unsigned im = (unsigned)op(2).imm & 0xf;
+			std::string mode = (im & 4) ? "(int)((c->mxcsr >> 13) & 3)" : std::to_string(im & 3);
+			bool dbl = id == X86_INS_ROUNDPD || id == X86_INS_ROUNDSD, packed = id == X86_INS_ROUNDPS || id == X86_INS_ROUNDPD;
+			const char* lane = dbl ? "d" : "f";
+			std::string conv = std::string("{ int m = ") + mode + "; auto rnd = [m](double v) { return m == 0 ? nearbyint(v) : m == 1 ? floor(v) : m == 2 ? ceil(v) : trunc(v); };";
+			if (packed) e.line(conv + " X128 s = " + src128(op(1)) + fmt("; for (int k = 0; k < %d; k++) ", dbl ? 2 : 4) + X(op(0)) + "." + lane + "[k] = (" + (dbl ? "double" : "float") + ")rnd(s." + lane + "[k]); }");
+			else e.line(conv + " " + X(op(0)) + "." + lane + "[0] = (" + (dbl ? "double" : "float") + ")rnd(" + (dbl ? srcD(op(1)) : srcF(op(1))) + "); }");
+			break;
+		}
 		case X86_INS_PCMPISTRI:
 		{
 			// SSE4.2 string compare (the CRT's strstr/strncmp paths): an out-of-line runtime helper, declared here so
