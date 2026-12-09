@@ -174,7 +174,16 @@ void prepareUserSettings()
 	int w, h;
 	wsi::displaySize(w, h);
 	if (config.renderScale > 0 && config.renderScale < 100) { w = w * config.renderScale / 100 & ~1; h = h * config.renderScale / 100 & ~1; }
-	ini.set("Viewport", "Resolution", std::to_string(w) + "x" + std::to_string(h));
+	// quoted, as the game writes it: unquoted "2800x1260" reads as 2800
+	ini.set("Viewport", "Resolution", "\"" + std::to_string(w) + "x" + std::to_string(h) + "\"");
+	// the game drops the whole file when its [General] ConfigVersion differs from bin/config/base/general.ini's
+	// (then every setting, the language too, is back to the defaults)
+	{
+		Ini base;
+		base.load(hostPath("C:\\Witcher3\\bin\\config\\base\\general.ini"));
+		std::string v = base.get("General", "ConfigVersion");
+		if (!v.empty() && ini.get("General", "ConfigVersion") != v) { ini.set("General", "ConfigVersion", v); log("user.settings: ConfigVersion %s", v.c_str()); }
+	}
 	if (ini.get("Viewport", "FullScreenMode").empty()) ini.set("Viewport", "FullScreenMode", "2");
 	ini.save(path);
 

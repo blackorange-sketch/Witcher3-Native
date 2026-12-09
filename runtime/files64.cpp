@@ -125,6 +125,8 @@ void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp, ui
 	f->overlapped = (attrs & 0x40000000) != 0;
 	uint64_t n;
 	{ std::lock_guard<std::mutex> l(io.mu); n = io.opens++; io.lastOpen = win; io.openUs += nowUs() - t0; }
+	static const char* traceOpen = getenv("W3_TRACE_OPEN");   // dev: log the imports after opening a matching file
+	if (traceOpen && hp.find(traceOpen) != std::string::npos) thisThread().traceLeft = 80;
 	bool lang = hp.find(".w3strings") != std::string::npos || hp.find(".w3speech") != std::string::npos;
 	if (n < 300 || n % 200 == 0 || lang) log("open #%llu %s (from %llx)", (unsigned long long)n, win.c_str(), (unsigned long long)thisThread().lastCaller);   // start-up progress
 	setLastError(existed && (disp == 2 || disp == 4) ? 183 : 0);
