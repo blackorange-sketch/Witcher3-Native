@@ -36,7 +36,8 @@ android {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
-    packagingOptions { jniLibs { useLegacyPackaging true } }
+    // DXVK keeps its symbol table (profiler offsets resolve against the APK's copy)
+    packagingOptions { jniLibs { useLegacyPackaging true; keepDebugSymbols += ['**/libdxvk_d3d11.so', '**/libdxvk_dxgi.so'] } }
     signingConfigs {
         // fixed key: every CI build is signed identically and installs over the previous one
         main {

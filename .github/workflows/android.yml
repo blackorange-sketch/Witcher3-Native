@@ -74,7 +74,7 @@ jobs:
         id: deps
         with:
           path: deps
-          key: deps-${{ env.SDL2_VERSION }}-${{ env.DXVK_COMMIT }}-${{ hashFiles('android/patches/*') }}-v1
+          key: deps-${{ env.SDL2_VERSION }}-${{ env.DXVK_COMMIT }}-${{ hashFiles('android/patches/*') }}-v2
       - name: SDL2 for Android
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
@@ -112,8 +112,9 @@ jobs:
             -Dnative_sdl2=enabled -Dnative_glfw=disabled -Dnative_sdl3=disabled -Dnative_wayland=disabled -Dnative_xcb=disabled >/dev/null
           ninja -C dxvk-build >/dev/null
           mkdir -p deps/dxvk
-          $TC/llvm-strip -o deps/dxvk/libdxvk_dxgi.so dxvk-build/src/dxgi/libdxvk_dxgi.so
-          $TC/llvm-strip -o deps/dxvk/libdxvk_d3d11.so dxvk-build/src/d3d11/libdxvk_d3d11.so
+          # only the debug sections go: the symbol table stays, so profiler offsets resolve with llvm-nm on the APK's copy
+          $TC/llvm-strip --strip-debug -o deps/dxvk/libdxvk_dxgi.so dxvk-build/src/dxgi/libdxvk_dxgi.so
+          $TC/llvm-strip --strip-debug -o deps/dxvk/libdxvk_d3d11.so dxvk-build/src/d3d11/libdxvk_d3d11.so
           ls -la deps/dxvk
       - name: libadrenotools
         run: |

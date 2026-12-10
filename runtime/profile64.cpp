@@ -273,6 +273,7 @@ void startProfiler()
 			std::map<int, std::map<std::string, unsigned>> waitsOf, d3dOf;   // per game thread: where it waits; D3D methods at work
 			std::map<uint64_t, std::string> hostNames;
 			auto hostName = [&](uint64_t a) { auto it = hostNames.find(a); if (it == hostNames.end()) it = hostNames.emplace(a, hostMethodName(a)).first; return it->second; };
+			std::map<std::string, std::map<uint64_t, unsigned>> exact;   // per library bucket: the exact offsets
 			for (size_t i = done; i < end; i++)
 			{
 				const Sample& s = ring[i % RING];
@@ -294,6 +295,11 @@ void startProfiler()
 					else if (s.host) d3dOf[s.tid][hostName(s.host)]++;
 				}
 				overall[nm]++;
+				if (!s.wait && nm.find(".so+") != std::string::npos)
+				{
+					Dl_info di{};
+					if (dladdr((void*)(uintptr_t)s.pc, &di)) exact[nm][s.pc - (uint64_t)(uintptr_t)di.dli_fbase]++;
+				}
 				perThread[s.tid][nm]++;
 				threadTotal[s.tid]++;
 			}
@@ -319,7 +325,21 @@ void startProfiler()
 			};
 			unsigned busyAll = 0;
 			for (auto& e : overall) if (!idle(e.first)) busyAll += e.second;
-			for (auto& e : top(overall, 25)) log("profile:   %5.1f%% of the work  %s", 100.0 * e.first / std::max(busyAll, 1u), e.second.c_str());
+			for (auto& e : top(overall, 25))
+			{
+				log("profile:   %5.1f%% of the work  %s", 100.0 * e.first / std::max(busyAll, 1u), e.second.c_str());
+				// a library bucket (no symbol): its hottest exact offsets, to resolve against the unstripped library
+				auto x = exact.find(e.second);
+				if (x != exact.end() && e.first * 100 >= busyAll)
+				{
+					std::vector<std::pair<unsigned, uint64_t>> v;
+					for (auto& o : x->second) v.push_back({o.second, o.first});
+					std::sort(v.rbegin(), v.rend());
+					std::string line;
+					for (size_t q = 0; q < v.size() && q < 8; q++) { char b[48]; snprintf(b, sizeof b, " %llx:%u", (unsigned long long)v[q].second, v[q].first); line += b; }
+					log("profile:            at%s", line.c_str());
+				}
+			}
 			std::vector<std::pair<double, int>> order;
 			for (auto& pt : perThread)
 			{
