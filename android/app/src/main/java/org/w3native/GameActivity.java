@@ -88,6 +88,9 @@ public class GameActivity extends SDLActivity {
         } catch (NumberFormatException e) { return; }
         w &= ~1; h &= ~1;
         if (w <= 0 || h <= 0 || w >= sw) return;
+        // SDL adds the view with WRAP_CONTENT, and a SurfaceView with a fixed size measures itself to that size: it would
+        // sit in the corner, unscaled. MATCH_PARENT makes the view the whole screen and only the buffer small.
+        mSurface.setLayoutParams(new android.widget.RelativeLayout.LayoutParams(-1, -1));
         mSurface.getHolder().setFixedSize(w, h);
     }
 
