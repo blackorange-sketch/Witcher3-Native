@@ -193,7 +193,8 @@ void startProfiler()
 				long gb = gpuBusySum.exchange(0), gn = gpuN.exchange(0), gm = gpuMhzSum.exchange(0), gmn = gpuMhzN.exchange(0), gt = gpuTempSum.exchange(0), gtn = gpuTempN.exchange(0);
 				char g[120] = "GPU load unknown";
 				if (gn) snprintf(g, sizeof g, "GPU busy %ld%%, clock %ld of %ld MHz, %ld C", gb / gn, gmn ? gm / gmn : -1, maxMhz.load(), gtn ? gt / gtn : -1);
-				log("profile: %.1f fps, %zu samples, %s", (frames1 - frames0) / secs, n, g);
+				log("profile: %.1f fps, %zu samples, %s; frames late %llu (very late %llu), longest %.0f ms", (frames1 - frames0) / secs, n, g,
+					(unsigned long long)framesLate.exchange(0), (unsigned long long)framesVeryLate.exchange(0), frameMaxNs.exchange(0) / 1e6);
 			}
 			auto top = [&](const std::map<std::string, unsigned>& m, size_t k) {
 				std::vector<std::pair<unsigned, std::string>> v;

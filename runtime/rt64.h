@@ -28,7 +28,8 @@ struct Config
 	bool skipVideos = true;                 // .usm videos (CRI Sofdec) are reported missing: their decoder crashes for now (W3_VIDEOS=1 plays them)
 	std::string gameLang = "en";
 	std::string textLang, speechLang;       // chosen in the launcher ("" = automatic)
-	int fpsLimit = 0;                       // frames a second at most (0: no limit)
+	int fpsLimit = 0;
+	bool bigCores = true;                   // game threads on the fast CPU cores only                       // frames a second at most (0: no limit)
 	int quality = 0;                        // the launcher's graphics preset: 0 as in the game, 1 minimum, 2 low, 3 medium, 4 mobile
 	int renderScale = 100;                  // the game's resolution, percent of the screen's
 	int renderW = 0, renderH = 0;           // or exactly (from the launcher's list); 0: the screen's
@@ -117,6 +118,8 @@ struct ThreadCtx
 ThreadCtx& thisThread();
 std::vector<std::pair<int, unsigned>> threadIds();
 ThreadCtx* threadByHostTid(int tid);
+void raisePriority(const char* what);
+extern std::atomic<uint64_t> frameMaxNs, framesLate, framesVeryLate;   // since the last profile report
 extern std::atomic<uint64_t> refreshNs, lastVsyncNs;      // the screen's refresh period and last vsync (Android), 0 unknown                     // lock-free (the profiler's signal handler)
 void nameVtable(uint64_t obj, const char* prefix, const char* const* names, size_t n);   // D3D method names for the profiler
 std::string hostMethodName(uint64_t addr);   // (Linux tid, guest tid) of the game threads

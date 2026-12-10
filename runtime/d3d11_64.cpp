@@ -56,6 +56,8 @@ static uint64_t nowNs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return
 // IDXGISwapChain::Present (vtable 8) counted: the loading screen of the Android app goes when frames come
 void present(CPU* c, uint64_t addr)
 {
+	static thread_local bool raised = false;
+	if (!raised) { raised = true; raisePriority("presenting"); }
 	// the launcher's frame limit: even frame times (40 on a 120 Hz screen: every third refresh) instead of a rate
 	// that wanders between refreshes and stutters
 	if (config.fpsLimit > 0)
@@ -86,6 +88,19 @@ void present(CPU* c, uint64_t addr)
 	using F = int32_t (*)(uint64_t, uint64_t, uint64_t);
 	c->r[RAX] = (uint32_t)((F)(uintptr_t)addr)(arg(c, 0), (uint32_t)arg(c, 1), (uint32_t)arg(c, 2));
 	framesPresented.fetch_add(1, std::memory_order_relaxed);
+	// frame times for the profiler: the longest, and how many took over 1.5x / 3x the target (or 25 ms)
+	{
+		static uint64_t last = 0;
+		uint64_t t = nowNs();
+		if (last)
+		{
+			uint64_t dt = t - last, target = config.fpsLimit > 0 ? 1000000000ull / (uint64_t)config.fpsLimit : 25000000ull;
+			if (dt > frameMaxNs.load(std::memory_order_relaxed)) frameMaxNs.store(dt, std::memory_order_relaxed);
+			if (dt > target * 3 / 2) framesLate.fetch_add(1, std::memory_order_relaxed);
+			if (dt > target * 3) framesVeryLate.fetch_add(1, std::memory_order_relaxed);
+		}
+		last = t;
+	}
 }
 void hookPresent(uint64_t swapChain)
 {

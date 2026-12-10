@@ -128,6 +128,8 @@ extern "C" int SDL_main(int argc, char** argv)
 	if (argc > 14 && argv[14][0] == '1') setenv("DXVK_CONFIG", "d3d11.relaxedBarriers = True", 1);
 	if (argc > 15) rt::config.quality = atoi(argv[15]);
 	if (argc > 18) rt::config.fpsLimit = atoi(argv[18]);
+	if (argc > 19) rt::config.bigCores = argv[19][0] != '0';
+	if (argc > 11 && argv[11][0] == '1') rt::config.bigCores = false;   // the one-core test keeps its CPU
 	// Turnip's rendering mode (it draws a render pass in the on-chip tile memory, GMEM, or straight to memory, sysmem)
 	// and its diagnostics: perf warnings (why a pass fell back to sysmem, slow paths) into w3native/mesa.log
 	{

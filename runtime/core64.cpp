@@ -1,3 +1,6 @@
+#include <string>
+#include <sys/resource.h>
+#include <sched.h>
 #include <dlfcn.h>
 // Logging, strings, paths, handles, threads and TEBs.
 #include <dirent.h>
@@ -288,6 +291,7 @@ static std::mutex thrMu;
 static std::vector<ThreadCtx*> threads;
 std::string (*watchExtra)() = nullptr;
 std::atomic<uint64_t> refreshNs{0}, lastVsyncNs{0};
+std::atomic<uint64_t> frameMaxNs{0}, framesLate{0}, framesVeryLate{0};
 static std::mutex vtMu;
 static std::map<uint64_t, std::string> methodNames;   // host method address -> "ctx.Map"
 void nameVtable(uint64_t obj, const char* prefix, const char* const* names, size_t n)
@@ -312,9 +316,54 @@ std::string hostMethodName(uint64_t addr)
 }
 static std::atomic<ThreadCtx*> byTid[1 << 15];
 ThreadCtx* threadByHostTid(int tid) { ThreadCtx* t = byTid[tid & 0x7fff].load(std::memory_order_relaxed); return t && t->hostTid == tid ? t : nullptr; }
+// The fast cores: every CPU but the slowest cluster (Snapdragon 8 Gen 2: cpu0-2 are the A510s). A game thread moved
+// onto a little core for a moment makes a frame late, and the frame limiter shows it as a stutter.
+static bool bigCoreMask(cpu_set_t& set)
+{
+	long mx[64];
+	int n = 0;
+	long lo = -1, hi = -1;
+	for (; n < 64; n++)
+	{
+		char path[96];
+		snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", n);
+		FILE* f = fopen(path, "r");
+		if (!f) break;
+		if (fscanf(f, "%ld", &mx[n]) != 1) mx[n] = 0;
+		fclose(f);
+		if (lo < 0 || mx[n] < lo) lo = mx[n];
+		if (mx[n] > hi) hi = mx[n];
+	}
+	if (n < 2 || lo == hi) return false;
+	CPU_ZERO(&set);
+	int k = 0;
+	for (int i = 0; i < n; i++) if (mx[i] > lo) { CPU_SET(i, &set); k++; }
+	return k > 0;
+}
+void placeThread()
+{
+	if (!config.bigCores) return;
+	static cpu_set_t set;
+	static int ok = -1;
+	static std::once_flag once;
+	std::call_once(once, [] {
+		ok = bigCoreMask(set) ? 1 : 0;
+		std::string cores;
+		for (int i = 0; i < 64; i++) if (ok && CPU_ISSET(i, &set)) cores += " " + std::to_string(i);
+		log("game threads on the fast cores:%s", ok ? cores.c_str() : " (no clusters found)");
+	});
+	if (ok == 1) sched_setaffinity(0, sizeof set, &set);
+}
+// the threads a frame waits for (the game's main thread, the one that presents): ahead of the rest
+void raisePriority(const char* what)
+{
+	int r = setpriority(PRIO_PROCESS, 0, -10);
+	log("priority of the %s thread: %s", what, r == 0 ? "raised (-10)" : "unchanged");
+}
 void registerThread(ThreadCtx* t)
 {
 	t->hostTid = (int)syscall(SYS_gettid);
+	placeThread();
 	byTid[t->hostTid & 0x7fff].store(t, std::memory_order_relaxed);
 	std::lock_guard<std::mutex> l(thrMu);
 	threads.push_back(t);

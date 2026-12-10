@@ -251,6 +251,7 @@ public class LauncherActivity extends Activity {
         show.setOnClickListener(v -> showLastLog());
         logRow.addView(show);
         toggleRow(pg, "PROFILER", "Every 20 s the log gets the frame rate and where the game spends its time (costs a little speed)", "profile", false);
+        toggleRow(pg, "FAST CORES ONLY", "Game threads stay off the slow CPU cores and the frame's threads go first (fewer stutters)", "bigcores", true);
         toggleRow(pg, "GPU DIAGNOSTICS", "Turnip's performance warnings into w3native/mesa.log (slower; for bug reports)", "gpudiag", false);
         toggleRow(pg, "ONE CPU CORE", "Diagnosis: the whole game on one core (slow). If crashes stop with it, they come from threads", "onecore", false);
 
@@ -816,6 +817,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("gpumode", prefs.getInt("gpumode", 0));
         i.putExtra("scaler", prefs.getBoolean("scaler", true));
         i.putExtra("fpslimit", prefs.getInt("fpslimit", 0));
+        i.putExtra("bigcores", prefs.getBoolean("bigcores", true));
         i.putExtra("gpudiag", prefs.getBoolean("gpudiag", false));
         i.putExtra("lang", chosen(textLangs, "lang"));
         i.putExtra("speech", chosen(speechLangs, "speech"));

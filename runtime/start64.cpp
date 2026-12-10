@@ -43,6 +43,7 @@ static int runGameOnThisThread()
 	c->gsbase = t.teb;
 	c->r[RSP] = t.stackHigh - 0x100;
 	registerThread(&t);
+	raisePriority("main");
 	startWatchdog();
 	if (getenv("W3_PROFILE")) config.profile = true;
 	if (config.profile) startProfiler();
