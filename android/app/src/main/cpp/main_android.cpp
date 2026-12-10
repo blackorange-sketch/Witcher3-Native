@@ -54,6 +54,14 @@ void onFault(int sig, siginfo_t* si, void* uc)
 
 // frames shown so far: the loading screen stays until the game draws
 extern "C" JNIEXPORT jlong JNICALL Java_org_w3native_GameActivity_nativeFrames(JNIEnv*, jclass) { return (jlong)rt::framesPresented.load(); }
+// the screen's refresh rate as Android runs it now (it may refuse the 120 Hz mode the game asks for)
+extern "C" JNIEXPORT void JNICALL Java_org_w3native_GameActivity_nativeRefresh(JNIEnv*, jclass, jfloat hz, jfloat best)
+{
+	rt::log("display: %.1f Hz now (fastest mode %.1f Hz), frame limit %d", hz, best, rt::config.fpsLimit);
+	if (hz > 1) rt::refreshNs.store((uint64_t)(1e9 / hz));
+}
+// Choreographer: the time of the last vsync (CLOCK_MONOTONIC), for the frame limiter's phase
+extern "C" JNIEXPORT void JNICALL Java_org_w3native_GameActivity_nativeVsync(JNIEnv*, jclass, jlong t) { rt::lastVsyncNs.store((uint64_t)t); }
 
 // the on-screen pad (GameActivity's GamepadView): XInput user 0
 extern "C" JNIEXPORT void JNICALL Java_org_w3native_GameActivity_nativePad(JNIEnv*, jclass, jint buttons, jfloat lx, jfloat ly,

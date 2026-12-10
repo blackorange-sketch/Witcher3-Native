@@ -116,7 +116,8 @@ struct ThreadCtx
 };
 ThreadCtx& thisThread();
 std::vector<std::pair<int, unsigned>> threadIds();
-ThreadCtx* threadByHostTid(int tid);                     // lock-free (the profiler's signal handler)
+ThreadCtx* threadByHostTid(int tid);
+extern std::atomic<uint64_t> refreshNs, lastVsyncNs;      // the screen's refresh period and last vsync (Android), 0 unknown                     // lock-free (the profiler's signal handler)
 void nameVtable(uint64_t obj, const char* prefix, const char* const* names, size_t n);   // D3D method names for the profiler
 std::string hostMethodName(uint64_t addr);   // (Linux tid, guest tid) of the game threads
 void registerThread(ThreadCtx* t);                       // shown by the watchdog

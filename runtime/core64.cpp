@@ -287,6 +287,7 @@ ThreadCtx& thisThread() { return tctx; }
 static std::mutex thrMu;
 static std::vector<ThreadCtx*> threads;
 std::string (*watchExtra)() = nullptr;
+std::atomic<uint64_t> refreshNs{0}, lastVsyncNs{0};
 static std::mutex vtMu;
 static std::map<uint64_t, std::string> methodNames;   // host method address -> "ctx.Map"
 void nameVtable(uint64_t obj, const char* prefix, const char* const* names, size_t n)

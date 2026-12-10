@@ -23,6 +23,7 @@ public class GameActivity extends SDLActivity {
         hideBars();
         highRefreshRate();
         fixSurfaceSize();
+        watchRefresh();
         if (getIntent().getBooleanExtra("pad", true))
             addContentView(new GamepadView(this), new android.view.ViewGroup.LayoutParams(-1, -1));
         // the frame rate, top centre (with the launcher's HUD option): frames counted at the game's Present
@@ -84,6 +85,7 @@ public class GameActivity extends SDLActivity {
         android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.preferredDisplayModeId = best.getModeId();
         lp.preferredRefreshRate = best.getRefreshRate();
+        bestRefresh = best.getRefreshRate();
         getWindow().setAttributes(lp);
     }
 
@@ -108,6 +110,40 @@ public class GameActivity extends SDLActivity {
         // sit in the corner, unscaled. MATCH_PARENT makes the view the whole screen and only the buffer small.
         mSurface.setLayoutParams(new android.widget.RelativeLayout.LayoutParams(-1, -1));
         mSurface.getHolder().setFixedSize(w, h);
+    }
+
+    public static native void nativeRefresh(float hz, float best);
+    public static native void nativeVsync(long frameTimeNanos);
+    float bestRefresh = 0;
+
+    // the refresh rate the screen really runs at, into w3.log when it changes (checked every 2 s); with a frame
+    // limit, the surface says its content rate so the system can pick a mode it divides (40 -> 120 Hz)
+    private void watchRefresh() {
+        final int limit = getIntent().getIntExtra("fpslimit", 0);
+        if (limit > 0 && android.os.Build.VERSION.SDK_INT >= 30 && mSurface != null) {
+            try { mSurface.getHolder().getSurface().setFrameRate(limit, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE); }
+            catch (Throwable ignored) {}
+        }
+        if (limit > 0) {
+            final android.view.Choreographer ch = android.view.Choreographer.getInstance();
+            ch.postFrameCallback(new android.view.Choreographer.FrameCallback() {
+                @Override public void doFrame(long t) {
+                    try { nativeVsync(t); } catch (Throwable ignored) {}
+                    ch.postFrameCallback(this);
+                }
+            });
+        }
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        h.postDelayed(new Runnable() {
+            float last = -1;
+            @Override public void run() {
+                float hz = getWindowManager().getDefaultDisplay().getRefreshRate();
+                if (Math.abs(hz - last) > 0.5f) {
+                    try { nativeRefresh(hz, bestRefresh); last = hz; } catch (Throwable ignored) {}
+                }
+                h.postDelayed(this, 2000);
+            }
+        }, 3000);
     }
 
     // frames the game has shown (libmain.so)

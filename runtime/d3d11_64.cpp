@@ -1,3 +1,4 @@
+#include <cmath>
 #include <ctime>
 #include <cerrno>
 // DXGI and D3D11 through DXVK (libdxvk_dxgi.so, libdxvk_d3d11.so). The entry points are imports; everything after
@@ -60,14 +61,27 @@ void present(CPU* c, uint64_t addr)
 	if (config.fpsLimit > 0)
 	{
 		static uint64_t next = 0;
-		uint64_t period = 1000000000ull / (uint64_t)config.fpsLimit, now = nowNs();
-		if (next > now && next - now < period * 2)
+		uint64_t now = nowNs(), period = 1000000000ull / (uint64_t)config.fpsLimit;
+		uint64_t refresh = refreshNs.load(std::memory_order_relaxed), vsync = lastVsyncNs.load(std::memory_order_relaxed);
+		// with the screen's vsync known and the limit dividing its rate (40 on 120 Hz): frames every N refreshes,
+		// handed over half a refresh after a vsync, so a little lateness never moves one to another refresh
+		bool locked = false;
+		if (refresh && vsync)
 		{
-			timespec ts{(time_t)(next / 1000000000ull), (long)(next % 1000000000ull)};
-			while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {}
-			next += period;
+			double n = (double)period / (double)refresh;
+			uint64_t ni = (uint64_t)(n + 0.5);
+			if (ni >= 1 && std::fabs(n - (double)ni) < 0.02) { period = ni * refresh; locked = true; }
 		}
-		else next = now + period;
+		if (next <= now || next - now > period * 2) next = now + period;   // late (or the first frame): start over
+		if (locked)
+		{
+			int64_t phase = (int64_t)((next - vsync) % refresh) - (int64_t)(refresh / 2);
+			if (next > vsync) next -= phase;
+			if (next <= now) next += refresh;
+		}
+		timespec ts{(time_t)(next / 1000000000ull), (long)(next % 1000000000ull)};
+		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {}
+		next += period;
 	}
 	using F = int32_t (*)(uint64_t, uint64_t, uint64_t);
 	c->r[RAX] = (uint32_t)((F)(uintptr_t)addr)(arg(c, 0), (uint32_t)arg(c, 1), (uint32_t)arg(c, 2));
