@@ -11,6 +11,7 @@
 
     <application
         android:label="Witcher 3 Native"
+        android:icon="@mipmap/ic_launcher"
         android:hasCode="true"
         android:largeHeap="true"
         android:extractNativeLibs="true"

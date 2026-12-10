@@ -65,6 +65,17 @@ void present(CPU* c, uint64_t addr)
 		static uint64_t next = 0;
 		uint64_t now = nowNs(), period = 1000000000ull / (uint64_t)config.fpsLimit;
 		uint64_t refresh = refreshNs.load(std::memory_order_relaxed), vsync = lastVsyncNs.load(std::memory_order_relaxed);
+		// a limit the screen's rate does not divide (40 while Android keeps 60 Hz) judders on every frame: the
+		// nearest even rate below it instead (60 Hz: 30), noted once per change
+		if (refresh)
+		{
+			uint64_t k = (period + refresh / 2) / refresh;
+			if (k * refresh < period - refresh / 50) k++;
+			if (k < 1) k = 1;
+			period = k * refresh;
+			static uint64_t told = 0;
+			if (told != period) { told = period; log("frame limit: %.1f fps (every %llu refreshes of %.1f Hz)", 1e9 / period, (unsigned long long)k, 1e9 / refresh); }
+		}
 		// with the screen's vsync known and the limit dividing its rate (40 on 120 Hz): frames every N refreshes,
 		// handed over half a refresh after a vsync, so a little lateness never moves one to another refresh
 		bool locked = false;

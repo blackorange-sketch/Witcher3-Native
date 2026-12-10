@@ -1,3 +1,5 @@
+#include <cstring>
+#include <set>
 #include <string>
 #include <sys/resource.h>
 #include <sched.h>
@@ -340,6 +342,48 @@ static bool bigCoreMask(cpu_set_t& set)
 	for (int i = 0; i < n; i++) if (mx[i] > lo) { CPU_SET(i, &set); k++; }
 	return k > 0;
 }
+// DXVK's shader compiler threads (dxvk-shader-*) on the slow cores: compiling a new shader then no longer takes a
+// fast core from the game's frame. A watcher places new ones every 2 s.
+static void placeShaderThreads(const cpu_set_t& big)
+{
+	cpu_set_t little;
+	CPU_ZERO(&little);
+	int n = 0;
+	for (int i = 0; i < 64; i++)
+	{
+		char path[96];
+		snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d", i);
+		if (access(path, F_OK) != 0) break;
+		if (!CPU_ISSET(i, &big)) { CPU_SET(i, &little); n++; }
+	}
+	if (!n) return;
+	std::thread([little] {
+		std::set<int> done;
+		for (;;)
+		{
+			if (DIR* d = opendir("/proc/self/task"))
+			{
+				while (dirent* e = readdir(d))
+				{
+					if (e->d_name[0] == '.') continue;
+					int tid = atoi(e->d_name);
+					if (done.count(tid)) continue;
+					char path[64], comm[32] = "";
+					snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+					if (FILE* f = fopen(path, "r")) { if (fgets(comm, sizeof comm, f)) comm[strcspn(comm, "\n")] = 0; fclose(f); }
+					if (strncmp(comm, "dxvk-shader", 11) == 0)
+					{
+						sched_setaffinity(tid, sizeof little, &little);
+						done.insert(tid);
+					}
+				}
+				closedir(d);
+			}
+			std::this_thread::sleep_for(std::chrono::seconds(2));
+		}
+	}).detach();
+	log("DXVK shader compiler threads go to the slow cores");
+}
 void placeThread()
 {
 	if (!config.bigCores) return;
@@ -351,6 +395,7 @@ void placeThread()
 		std::string cores;
 		for (int i = 0; i < 64; i++) if (ok && CPU_ISSET(i, &set)) cores += " " + std::to_string(i);
 		log("game threads on the fast cores:%s", ok ? cores.c_str() : " (no clusters found)");
+		if (ok) placeShaderThreads(set);
 	});
 	if (ok == 1) sched_setaffinity(0, sizeof set, &set);
 }

@@ -121,8 +121,12 @@ public class GameActivity extends SDLActivity {
     private void watchRefresh() {
         final int limit = getIntent().getIntExtra("fpslimit", 0);
         if (limit > 0 && android.os.Build.VERSION.SDK_INT >= 30 && mSurface != null) {
-            try { mSurface.getHolder().getSurface().setFrameRate(limit, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE); }
-            catch (Throwable ignored) {}
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 31)
+                    mSurface.getHolder().getSurface().setFrameRate(limit, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, android.view.Surface.CHANGE_FRAME_RATE_ALWAYS);
+                else
+                    mSurface.getHolder().getSurface().setFrameRate(limit, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+            } catch (Throwable ignored) {}
         }
         if (limit > 0) {
             final android.view.Choreographer ch = android.view.Choreographer.getInstance();
@@ -159,7 +163,7 @@ public class GameActivity extends SDLActivity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) hideBars();
+        if (hasFocus) { hideBars(); highRefreshRate(); }   // (some systems apply the mode request only with focus)
     }
 
     // XInput user 0 (libmain.so)

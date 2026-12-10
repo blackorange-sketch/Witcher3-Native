@@ -226,7 +226,7 @@ public class LauncherActivity extends Activity {
                 d -> setGpuMode((prefs.getInt("gpumode", 0) + d + GPU_MODES.length) % GPU_MODES.length),
                 () -> pickFrom("TURNIP MODE", java.util.Arrays.asList(GPU_MODES), prefs.getInt("gpumode", 0), i -> { setGpuMode(i); bump(gpuModeValue); }));
         setGpuMode(prefs.getInt("gpumode", 0));
-        LinearLayout drvRow = optionRow(pg, "VULKAN DRIVER", "Turnip from <game folder>/w3native/driver (.zip or .so): the phone's own driver lacks what the game needs");
+        LinearLayout drvRow = optionRow(pg, "VULKAN DRIVER  (TURNIP REQUIRED)", "Turnip from <game folder>/w3native/driver (.zip or .so): the phone's own driver lacks what the game needs");
         driverValue = label("", 11, GOLD, condensedBold, 0.05f);
         driverValue.setMaxWidth(dp(120));
         driverValue.setGravity(Gravity.END);
@@ -620,6 +620,7 @@ public class LauncherActivity extends Activity {
         gameText.setText(gamePath.isEmpty() ? "NO GAME FOLDER" : gamePath);
         gameText.setTextColor(ok ? TEXT_DIM : RED_GLOW);
         playButton.setEnabled(ok);
+        if (ok && d == null) status("TURNIP DRIVER REQUIRED: PUT IT INTO <GAME FOLDER>/W3NATIVE/DRIVER", RED_GLOW);
         playButton.setAlpha(ok ? 1f : 0.45f);
     }
 
@@ -792,13 +793,38 @@ public class LauncherActivity extends Activity {
                 .show();
     }
 
+    // ---------------------------------------------------------------- Turnip is required
+    // The game runs on DXVK, which needs Vulkan features (shaderInt64 and more) the stock Qualcomm driver lacks:
+    // without Turnip it does not start. Shown at PLAY when no driver is found or USE TURNIP is off.
+    boolean turnipWarned = false;
+    void turnipNotice(boolean missing) {
+        TextView t = new TextView(this);
+        t.setTextColor(TEXT);
+        t.setTextSize(14);
+        t.setPadding(dp(20), dp(12), dp(20), dp(4));
+        t.setText((missing ? "No Turnip driver was found.\n\n" : "USE TURNIP is off.\n\n")
+            + "Witcher 3 Native needs the Turnip Vulkan driver (Mesa, for Adreno GPUs). The phone's own Qualcomm driver "
+            + "lacks features DXVK requires, and the game will not start with it.\n\n"
+            + "1. Download a Turnip build for your Adreno (an adrenotools .zip, or libvulkan_freedreno.so).\n"
+            + "2. Put it into:\n   " + gamePath + "/w3native/driver/\n"
+            + "3. Keep GRAPHICS \u25b8 USE TURNIP on.\n\n"
+            + "Snapdragon (Adreno 6xx/7xx) only.");
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("TURNIP DRIVER REQUIRED")
+            .setView(t)
+            .setPositiveButton("OK", null)
+            .setNegativeButton("PLAY ANYWAY", (d, w) -> { turnipWarned = true; play(); })
+            .show();
+    }
+
     // ---------------------------------------------------------------- PLAY
     void play() {
         if (!isGame(gamePath)) { status("BIN/X64/WITCHER3.EXE NOT FOUND IN " + gamePath.toUpperCase(Locale.ROOT), RED_GLOW); return; }
         if (findChild(new File(gamePath), "bin/x64/PhysX3Common_x64.dll") == null) { status("BIN/X64/PHYSX3COMMON_X64.DLL NOT FOUND", RED_GLOW); return; }
         new File(gamePath, "w3native/java_crash.txt").delete();
-        Intent i = new Intent(this, GameActivity.class);
         File drv = findDriver(gamePath);
+        if ((drv == null || !prefs.getBoolean("turnip", true)) && !turnipWarned) { turnipNotice(drv == null); return; }
+        Intent i = new Intent(this, GameActivity.class);
         if (drv != null && prefs.getBoolean("turnip", true)) {
             try {
                 i.putExtra("driver", installDriver(drv));

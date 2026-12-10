@@ -1,5 +1,6 @@
 // Android entry point: SDLActivity (GameActivity) calls SDL_main on its own thread with the game folder as argument.
 #include <SDL2/SDL_main.h>
+#include <cstring>
 #include <sched.h>
 #include <jni.h>
 #include <dlfcn.h>
@@ -125,7 +126,13 @@ extern "C" int SDL_main(int argc, char** argv)
 	setenv("DXVK_LOG_LEVEL", "info", 0);
 	// the launcher's DXVK choices: the HUD (frame times, GPU load, draw calls), barriers between draws relaxed
 	// (argv[13], the FPS counter, is drawn by the Java side: DXVK's HUD never showed on this surface and only cost GPU time)
-	if (argc > 14 && argv[14][0] == '1') setenv("DXVK_CONFIG", "d3d11.relaxedBarriers = True", 1);
+	// DXVK: 3 shader compiler threads (8 took every core from the game when new shaders came: hitches), placed on
+	// the slow cores by the runtime; relaxed barriers when chosen
+	{
+		std::string cfg = "dxvk.numCompilerThreads = 3";
+		if (argc > 14 && argv[14][0] == '1') cfg += "; d3d11.relaxedBarriers = True";
+		setenv("DXVK_CONFIG", cfg.c_str(), 1);
+	}
 	if (argc > 15) rt::config.quality = atoi(argv[15]);
 	if (argc > 18) rt::config.fpsLimit = atoi(argv[18]);
 	if (argc > 19) rt::config.bigCores = argv[19][0] != '0';
@@ -147,7 +154,7 @@ extern "C" int SDL_main(int argc, char** argv)
 		rt::log("Turnip: TU_DEBUG=%s", tu.empty() ? "(none)" : tu.c_str());
 	}
 	rt::log("frame limit: %d", rt::config.fpsLimit);
-	rt::log("DXVK: HUD %s, relaxed barriers %s", getenv("DXVK_HUD") ? "on" : "off", getenv("DXVK_CONFIG") ? "on" : "off");
+	rt::log("DXVK: HUD %s, relaxed barriers %s", getenv("DXVK_HUD") ? "on" : "off", strstr(getenv("DXVK_CONFIG") ? getenv("DXVK_CONFIG") : "", "relaxed") ? "on" : "off");
 	rt::log("Witcher 3 Native " W3_BUILD_STR ": game %s, data %s, driver %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str(),
 		rt::config.vkDriver.empty() ? "system" : rt::config.vkDriver.c_str());
 	return rt::runGame();

@@ -51,35 +51,29 @@ namespace rt
 {
 // A host function was reached through `call`: [rsp] holds the return address. Run it and pop that address,
 // as the `ret` of a real function would.
+// Every import call passes here (critical sections, events, the counter: millions a second): one TLS lookup, no
+// atomic read-modify-write on shared counters.
 static void callImport(CPU* c, imports::Entry* en)
 {
-	en->calls++;
-	{
-		ThreadCtx& t = thisThread();
-		t.lastImport = en->name.c_str();
-		t.lastCaller = guest::load<uint64_t>(c->r[RSP]);
-		t.importCalls.fetch_add(1, std::memory_order_relaxed);
-	}
+	ThreadCtx& t = thisThread();
+	uint64_t caller = guest::load<uint64_t>(c->r[RSP]);
+	t.lastImport = en->name.c_str();
+	t.lastCaller = caller;
+	t.importCalls.store(t.importCalls.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);   // own thread only
 	// the ring skips the very frequent calls that say nothing about what the game is doing
-	static ThreadCtx::Recent scratch;
-	ThreadCtx::Recent* recp = &scratch;
-	if (!en->noisy)
-	{
-		ThreadCtx& t = thisThread();
-		recp = &t.recent[t.recentPos++ % 256];
-	}
-	ThreadCtx::Recent& rec = *recp;
-	rec = {en->name.c_str(), guest::load<uint64_t>(c->r[RSP]), c->r[RCX], c->r[RDX], 0};
+	static thread_local ThreadCtx::Recent scratch;
+	ThreadCtx::Recent& rec = en->noisy ? scratch : t.recent[t.recentPos++ % 256];
+	rec = {en->name.c_str(), caller, c->r[RCX], c->r[RDX], 0};
 	imports::Entry* prev = imports::current;
 	imports::current = en;
 	bool traceThis = false;
-	{ ThreadCtx& t = thisThread(); if (t.traceLeft > 0) { t.traceLeft--; traceThis = true; } }
+	if (t.traceLeft > 0) { t.traceLeft--; traceThis = true; }
 	if (config.traceImports || traceThis) log("[imp] %s!%s(%llx, %llx, %llx, %llx)", en->dll.c_str(), en->name.c_str(),
 		(unsigned long long)c->r[RCX], (unsigned long long)c->r[RDX], (unsigned long long)c->r[R8], (unsigned long long)c->r[R9]);
 	if (en->fn) en->fn(c);
 	else
 	{
-		if (en->calls <= 3) log("MISSING import %s!%s(%llx, %llx, %llx, %llx) -> 0", en->dll.c_str(), en->name.c_str(),
+		if (++en->calls <= 3) log("MISSING import %s!%s(%llx, %llx, %llx, %llx) -> 0", en->dll.c_str(), en->name.c_str(),
 			(unsigned long long)c->r[RCX], (unsigned long long)c->r[RDX], (unsigned long long)c->r[R8], (unsigned long long)c->r[R9]);
 		c->r[RAX] = 0;
 	}
