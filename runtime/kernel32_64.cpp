@@ -156,7 +156,19 @@ static inline uint64_t perfFrequency() { uint64_t f; asm volatile("mrs %0, cntfr
 static inline uint64_t perfCounter() { return nowNs() / 100; }
 static inline uint64_t perfFrequency() { return 10000000ull; }
 #endif
-IMPORT(KERNEL32, QueryPerformanceCounter) { guest::store<uint64_t>(arg(c, 0), perfCounter()); ret(c, 1); }
+// The render thread idles by spinning (f_140c66460: with its task queue empty it reads the counter again and again
+// until a 5 ms slice is over): a fast core at full power doing nothing, heat the GPU then lacks. Asked from that
+// spot, the counter first sleeps a moment (a task that arrives waits at most 0.3 ms).
+IMPORT(KERNEL32, QueryPerformanceCounter)
+{
+	if (guest::load<uint64_t>(c->r[RSP]) == 0x140c665b8ull)
+	{
+		timespec ts{0, 300000};
+		nanosleep(&ts, nullptr);
+	}
+	guest::store<uint64_t>(arg(c, 0), perfCounter());
+	ret(c, 1);
+}
 IMPORT(KERNEL32, QueryPerformanceFrequency) { guest::store<uint64_t>(arg(c, 0), perfFrequency()); ret(c, 1); }
 IMPORT(KERNEL32, GetSystemTimeAsFileTime) { guest::store<uint64_t>(arg(c, 0), fileTimeNow()); }
 IMPORT(KERNEL32, GetSystemTime) { toSystemTime(arg(c, 0), fileTimeNow()); }

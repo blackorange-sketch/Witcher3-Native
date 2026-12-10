@@ -92,21 +92,21 @@ static void callImport(CPU* c, imports::Entry* en)
 
 void call_target(CPU* c, uint64_t a)
 {
+	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }   // (a range check: before the search)
 	if (auto f = rt::liftedAt(a)) { f(c); return; }
-	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }
 	if (hostcall::tryCall(c, a)) return;
 	rt::fatal("call to %llx: neither a lifted function nor an import (return address %llx)", (unsigned long long)a, (unsigned long long)guest::load<uint64_t>(c->r[RSP]));
 }
 
 void call_target_ic(CPU* c, uint64_t a, ICache* ic)
 {
+	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }
 	if (const LiftedEntry* e = rt::liftedEntryAt(a))
 	{
 		ic->e.store(e, std::memory_order_release);
 		e->fn(c);
 		return;
 	}
-	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }
 	if (hostcall::tryCall(c, a)) return;
 	rt::fatal("indirect call to %llx: neither a lifted function nor an import (return address %llx)", (unsigned long long)a, (unsigned long long)guest::load<uint64_t>(c->r[RSP]));
 }
