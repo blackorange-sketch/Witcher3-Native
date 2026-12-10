@@ -119,6 +119,7 @@ ThreadCtx& thisThread();
 std::vector<std::pair<int, unsigned>> threadIds();
 ThreadCtx* threadByHostTid(int tid);
 void raisePriority(const char* what);
+void noteHitch(uint64_t from, uint64_t to);              // a frame far over its time: the profiler explains it
 extern std::atomic<uint64_t> frameMaxNs, framesLate, framesVeryLate;   // since the last profile report
 extern std::atomic<uint64_t> refreshNs, lastVsyncNs;      // the screen's refresh period and last vsync (Android), 0 unknown                     // lock-free (the profiler's signal handler)
 void nameVtable(uint64_t obj, const char* prefix, const char* const* names, size_t n);   // D3D method names for the profiler

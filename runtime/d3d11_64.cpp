@@ -98,6 +98,7 @@ void present(CPU* c, uint64_t addr)
 			if (dt > frameMaxNs.load(std::memory_order_relaxed)) frameMaxNs.store(dt, std::memory_order_relaxed);
 			if (dt > target * 3 / 2) framesLate.fetch_add(1, std::memory_order_relaxed);
 			if (dt > target * 3) framesVeryLate.fetch_add(1, std::memory_order_relaxed);
+			if (config.profile && dt > target * 5 / 2 && dt > 70000000ull) noteHitch(last, t);
 		}
 		last = t;
 	}

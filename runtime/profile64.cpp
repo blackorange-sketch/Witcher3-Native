@@ -13,6 +13,8 @@
 #include <chrono>
 #include <cxxabi.h>
 #include <map>
+#include <mutex>
+#include <ctime>
 #include <string>
 #include <thread>
 #include <vector>
@@ -20,7 +22,7 @@
 
 namespace
 {
-struct Sample { uint64_t pc; int tid; bool wait; const char* imp; uint64_t caller, host; };
+struct Sample { uint64_t pc; int tid; bool wait; const char* imp; uint64_t caller, host, t; };
 constexpr size_t RING = 1 << 16;
 Sample ring[RING];
 std::atomic<size_t> head{0};
@@ -53,8 +55,70 @@ void onProf(int, siginfo_t*, void* uc)
 		if (host) caller = t->hostCaller;
 		else { imp = t->lastImport; caller = t->lastCaller; }
 	}
+	timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
 	size_t i = head.fetch_add(1, std::memory_order_relaxed);
-	ring[i % RING] = {pc, tid, wait, imp, caller, host};
+	ring[i % RING] = {pc, tid, wait, imp, caller, host, (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec};
+}
+
+std::string name(uint64_t pc);
+
+// Hitches: a frame far over its time (from the Present hook) is explained from the samples of that moment: per
+// thread, how much of it was work, at what, and where it waited.
+std::mutex hitchMu;
+std::vector<std::pair<uint64_t, uint64_t>> hitches;
+void explainHitches()
+{
+	std::vector<std::pair<uint64_t, uint64_t>> hs;
+	{ std::lock_guard<std::mutex> l(hitchMu); hs.swap(hitches); }
+	for (auto& h : hs)
+	{
+		uint64_t from = h.first, to = h.second;
+		size_t end = head.load();
+		struct Th { unsigned total = 0, busy = 0; std::map<std::string, unsigned> what; };
+		std::map<int, Th> th;
+		for (size_t k = 0; k < RING && k < end; k++)
+		{
+			const Sample& s = ring[(end - 1 - k) % RING];
+			if (s.t > to) continue;
+			if (s.t < from) break;
+			Th& t = th[s.tid];
+			t.total++;
+			char b[200];
+			if (s.wait)
+			{
+				if (s.host) snprintf(b, sizeof b, "wait in %s@%llx", rt::hostMethodName(s.host).c_str(), (unsigned long long)s.caller);
+				else if (s.imp) snprintf(b, sizeof b, "wait in %s@%llx", s.imp, (unsigned long long)s.caller);
+				else snprintf(b, sizeof b, "wait");
+			}
+			else
+			{
+				t.busy++;
+				snprintf(b, sizeof b, "%s", name(s.pc).c_str());
+			}
+			t.what[b]++;
+		}
+		std::map<int, unsigned> guestTid;
+		for (auto& t : rt::threadIds()) guestTid[t.first] = t.second;
+		std::vector<std::pair<double, int>> order;
+		for (auto& e : th) if (e.second.total >= 3) order.push_back({(double)e.second.busy / e.second.total + (guestTid.count(e.first) ? 1.0 : 0.0), e.first});
+		std::sort(order.rbegin(), order.rend());
+		rt::log("hitch: a frame of %.0f ms", (to - from) / 1e6);
+		for (size_t j = 0; j < order.size() && j < 6; j++)
+		{
+			int tid = order[j].second;
+			Th& t = th[tid];
+			char comm[32] = "?", path[64];
+			snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+			if (FILE* f = fopen(path, "r")) { if (fgets(comm, sizeof comm, f)) comm[strcspn(comm, "\n")] = 0; fclose(f); }
+			std::vector<std::pair<unsigned, std::string>> v;
+			for (auto& w : t.what) v.push_back({w.second, w.first});
+			std::sort(v.rbegin(), v.rend());
+			std::string line;
+			for (size_t q = 0; q < v.size() && q < 4; q++) { char b[260]; snprintf(b, sizeof b, " %s %.0f%%;", v[q].second.c_str(), 100.0 * v[q].first / t.total); line += b; }
+			rt::log("hitch:   %s/%d (game thread %u) busy %.0f%% —%s", comm, tid, guestTid.count(tid) ? guestTid[tid] : 0, 100.0 * t.busy / t.total, line.c_str());
+		}
+	}
 }
 
 std::string name(uint64_t pc)
@@ -82,6 +146,11 @@ std::string name(uint64_t pc)
 
 namespace rt
 {
+void noteHitch(uint64_t from, uint64_t to)
+{
+	std::lock_guard<std::mutex> l(hitchMu);
+	if (hitches.size() < 8) hitches.push_back({from, to});
+}
 void startProfiler()
 {
 	struct sigaction sa{};
@@ -145,7 +214,7 @@ void startProfiler()
 		auto t0 = std::chrono::steady_clock::now();
 		for (;;)
 		{
-			std::this_thread::sleep_for(std::chrono::seconds(20));
+			for (int k = 0; k < 20; k++) { std::this_thread::sleep_for(std::chrono::seconds(1)); explainHitches(); }
 			size_t end = head.load(), n = end - done;
 			if (n > RING) { done = end - RING; n = RING; }
 			auto t1 = std::chrono::steady_clock::now();
