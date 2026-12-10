@@ -1,6 +1,8 @@
 // Android entry point: SDLActivity (GameActivity) calls SDL_main on its own thread with the game folder as argument.
 #include <SDL2/SDL_main.h>
 #include <cstring>
+#include <functional>
+#include <dirent.h>
 #include <sched.h>
 #include <jni.h>
 #include <dlfcn.h>
@@ -148,6 +150,27 @@ extern "C" int SDL_main(int argc, char** argv)
 		}
 		if (!tu.empty()) setenv("TU_DEBUG", tu.c_str(), 1);
 		rt::log("Turnip: TU_DEBUG=%s", tu.empty() ? "(none)" : tu.c_str());
+		// the Mesa shader cache (set by the Java side): how much it already holds
+		if (const char* mc = getenv("MESA_SHADER_CACHE_DIR"))
+		{
+			uint64_t files = 0, bytes = 0;
+			std::function<void(const std::string&)> walk = [&](const std::string& d) {
+				if (DIR* dd = opendir(d.c_str()))
+				{
+					while (dirent* e = readdir(dd))
+					{
+						if (e->d_name[0] == '.') continue;
+						std::string p = d + "/" + e->d_name;
+						struct stat st;
+						if (stat(p.c_str(), &st) != 0) continue;
+						if (S_ISDIR(st.st_mode)) walk(p); else { files++; bytes += (uint64_t)st.st_size; }
+					}
+					closedir(dd);
+				}
+			};
+			walk(mc);
+			rt::log("Mesa shader cache %s: %llu files, %.1f MB", mc, (unsigned long long)files, bytes / 1048576.0);
+		}
 	}
 	rt::log("frame limit: %d", rt::config.fpsLimit);
 	rt::log("DXVK: HUD %s, relaxed barriers %s", getenv("DXVK_HUD") ? "on" : "off", strstr(getenv("DXVK_CONFIG") ? getenv("DXVK_CONFIG") : "", "relaxed") ? "on" : "off");
