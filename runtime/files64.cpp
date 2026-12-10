@@ -328,10 +328,14 @@ static void noteFileOp(const char* what, const std::string& a, const std::string
 	int n = count.fetch_add(1);
 	if (n < 40 || ms >= 10) log("%s %s%s%s: %llu ms (call %d)", what, a.c_str(), b.empty() ? "" : " -> ", b.c_str(), (unsigned long long)ms, n + 1);
 }
+static bool isSettingsBackup(const std::string& p) { return p.size() >= 17 && p.compare(p.size() - 17, 17, "user.settings.bak") == 0; }
 IMPORT(KERNEL32, DeleteFileW)
 {
 	uint64_t t0 = msNow();
 	std::string hp = hostPath(narrow(wstr(arg(c, 0))));
+	// the game re-saves user.settings every 10-20 s even unchanged, backing it up each time: on Android's shared
+	// storage the four file operations cost 30-60 ms on the main thread (a hitch). The backup is dropped.
+	if (isSettingsBackup(hp)) { ret(c, 1); return; }
 	invalidateDirCache(hp);
 	bool ok = unlink(hp.c_str()) == 0;
 	noteFileOp("DeleteFile", hp, "", t0);
@@ -349,6 +353,7 @@ IMPORT(KERNEL32, CopyFileW)
 	uint64_t t0 = msNow();
 	struct Note { const char* w; std::string a, b; uint64_t t; ~Note() { noteFileOp(w, a, b, t); } };
 	std::string a = hostPath(narrow(wstr(arg(c, 0)))), b = hostPath(narrow(wstr(arg(c, 1))));
+	if (isSettingsBackup(b)) { ret(c, 1); return; }
 	Note note{"CopyFile", a, b, t0};
 	// the game rewrites user.settings while it runs (each time: delete, copy to .bak, delete, write): which lines
 	// changed since the last time, to find what makes it save

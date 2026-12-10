@@ -112,6 +112,30 @@ void explainHitches()
 				order.push_back({(double)e.second.busy / e.second.total + (e.first == rt::focusTids[0].load() || e.first == rt::focusTids[1].load() ? 2.0 : 0.0), e.first});
 		std::sort(order.rbegin(), order.rend());
 		rt::log("hitch: a frame of %.0f ms", (to - from) / 1e6);
+		// exact spots (symbol + offset) in the two frame threads: where inside a function the time goes
+		{
+			std::map<std::string, unsigned> spots;
+			unsigned all = 0;
+			for (size_t k = 0; k < RING && k < end; k++)
+			{
+				const Sample& s = ring[(end - 1 - k) % RING];
+				if (s.t > to) continue;
+				if (s.t < from) break;
+				if (s.wait || (s.tid != rt::focusTids[0].load() && s.tid != rt::focusTids[1].load())) continue;
+				Dl_info di{};
+				char b[160];
+				if (dladdr((void*)(uintptr_t)s.pc, &di) && di.dli_sname) snprintf(b, sizeof b, "%s+%llx", di.dli_sname, (unsigned long long)(s.pc - (uint64_t)(uintptr_t)di.dli_saddr));
+				else continue;
+				spots[b]++;
+				all++;
+			}
+			std::vector<std::pair<unsigned, std::string>> v;
+			for (auto& e : spots) v.push_back({e.second, e.first});
+			std::sort(v.rbegin(), v.rend());
+			std::string line;
+			for (size_t q = 0; q < v.size() && q < 6; q++) { char b[200]; snprintf(b, sizeof b, " %s %u;", v[q].second.c_str(), v[q].first); line += b; }
+			if (all) rt::log("hitch:   hot spots (of %u samples):%s", all, line.c_str());
+		}
 		for (size_t j = 0; j < order.size() && j < 7; j++)
 		{
 			if (order[j].first < 0.05) break;
