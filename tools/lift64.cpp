@@ -1838,6 +1838,22 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 			 "\tint r_ = strcmp((const char*)(uintptr_t)c->r[1], (const char*)(uintptr_t)c->r[2]);\n\tc->r[0] = (uint64_t)(uint32_t)(r_ < 0 ? -1 : r_ > 0);\n\tc->r[4] += 8;\n"},
 			{0x140e86490ull, "\x48\x8b\xc1\x48\xf7\xd9\x48\xa9\x07\x00\x00\x00", 12,  // mov rax,rcx; neg rcx; test rax,7
 			 "\tc->r[0] = (uint64_t)strlen((const char*)(uintptr_t)c->r[1]);\n\tc->r[4] += 8;\n"},
+			// the game's chunked array (64-byte items, chunks in a list): item i, walking the chunks by recursion, one
+			// call per chunk. The loops over all items (each one found from the first chunk) made it the main thread's
+			// top function in the long frames; here the walk is a loop.
+			{0x141485ba0ull, "\x48\x83\xec\x28\x48\x85\xd2\x78\x22\x4c\x8b\x09\x49\x3b\xd1\x72\x1a\x48\x8b\x41\x10", 21,
+			 "\tuint64_t ch = c->r[1], i = c->r[2];\n"
+			 "\tfor (;;)\n\t{\n"
+			 "\t\tif ((int64_t)i >= 0)\n\t\t{\n"
+			 "\t\t\tuint64_t base = *(const uint64_t*)(uintptr_t)ch;\n"
+			 "\t\t\tc->r[9] = base;\n"
+			 "\t\t\tif (i >= base)\n\t\t\t{\n"
+			 "\t\t\t\tuint64_t k = (uint64_t)(uint32_t)i - base;\n"
+			 "\t\t\t\tc->r[8] = k << 6; c->r[1] = ch;\n"
+			 "\t\t\t\tc->r[0] = *(const uint64_t*)(uintptr_t)(ch + 16) + 16 + (k << 6);\n"
+			 "\t\t\t\tbreak;\n\t\t\t}\n\t\t}\n"
+			 "\t\tch = *(const uint64_t*)(uintptr_t)(ch + 8);\n"
+			 "\t}\n\tc->r[4] += 8;\n"},
 		};
 		for (auto& f : crt)
 			if (entry == f.addr && bytesAt(entry, f.len) == std::string(f.sig, f.len))
