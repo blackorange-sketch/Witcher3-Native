@@ -119,6 +119,22 @@ extern "C" int SDL_main(int argc, char** argv)
 	if (argc > 13 && argv[13][0] == '1') setenv("DXVK_HUD", "fps,frametimes,gpuload,drawcalls,submissions,pipelines,memory,scale=2", 1);   // top left, under LB/LT: twice the size
 	if (argc > 14 && argv[14][0] == '1') setenv("DXVK_CONFIG", "d3d11.relaxedBarriers = True", 1);
 	if (argc > 15) rt::config.quality = atoi(argv[15]);
+	// Turnip's rendering mode (it draws a render pass in the on-chip tile memory, GMEM, or straight to memory, sysmem)
+	// and its diagnostics: perf warnings (why a pass fell back to sysmem, slow paths) into w3native/mesa.log
+	{
+		std::string tu;
+		int mode = argc > 16 ? atoi(argv[16]) : 0;
+		if (mode == 1) tu = "gmem";
+		else if (mode == 2) tu = "sysmem";
+		if (argc > 17 && argv[17][0] == '1')
+		{
+			tu += tu.empty() ? "perf" : ",perf";
+			setenv("MESA_LOG", "file", 1);
+			setenv("MESA_LOG_FILE", (rt::config.dataRoot + "/mesa.log").c_str(), 1);
+		}
+		if (!tu.empty()) setenv("TU_DEBUG", tu.c_str(), 1);
+		rt::log("Turnip: TU_DEBUG=%s", tu.empty() ? "(none)" : tu.c_str());
+	}
 	rt::log("DXVK: HUD %s, relaxed barriers %s", getenv("DXVK_HUD") ? "on" : "off", getenv("DXVK_CONFIG") ? "on" : "off");
 	rt::log("Witcher 3 Native " W3_BUILD_STR ": game %s, data %s, driver %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str(),
 		rt::config.vkDriver.empty() ? "system" : rt::config.vkDriver.c_str());

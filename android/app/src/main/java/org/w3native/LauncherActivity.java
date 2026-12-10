@@ -222,6 +222,10 @@ public class LauncherActivity extends Activity {
         qualityValue = chooserRow(pg, "QUALITY", "Graphics preset written before the start (the GPU is the limit now: lower is faster)",
                 this::stepQuality, () -> pickFrom("QUALITY", java.util.Arrays.asList(QUALITY), prefs.getInt("quality", 0), i -> { setQuality(i); bump(qualityValue); }));
         showQuality();
+        gpuModeValue = chooserRow(pg, "TURNIP MODE", "How the GPU draws: in its tile memory (GMEM, usually faster) or straight to memory (SYSMEM)",
+                d -> setGpuMode((prefs.getInt("gpumode", 0) + d + GPU_MODES.length) % GPU_MODES.length),
+                () -> pickFrom("TURNIP MODE", java.util.Arrays.asList(GPU_MODES), prefs.getInt("gpumode", 0), i -> { setGpuMode(i); bump(gpuModeValue); }));
+        setGpuMode(prefs.getInt("gpumode", 0));
         LinearLayout drvRow = optionRow(pg, "VULKAN DRIVER", "Turnip from <game folder>/w3native/driver (.zip or .so): the phone's own driver lacks what the game needs");
         driverValue = label("", 11, GOLD, condensedBold, 0.05f);
         driverValue.setMaxWidth(dp(120));
@@ -242,6 +246,7 @@ public class LauncherActivity extends Activity {
         show.setOnClickListener(v -> showLastLog());
         logRow.addView(show);
         toggleRow(pg, "PROFILER", "Every 20 s the log gets the frame rate and where the game spends its time (costs a little speed)", "profile", false);
+        toggleRow(pg, "GPU DIAGNOSTICS", "Turnip's performance warnings into w3native/mesa.log (slower; for bug reports)", "gpudiag", false);
         toggleRow(pg, "ONE CPU CORE", "Diagnosis: the whole game on one core (slow). If crashes stop with it, they come from threads", "onecore", false);
 
         statusText = label("", 10, GOLD, condensedBold, 0.15f);
@@ -555,6 +560,10 @@ public class LauncherActivity extends Activity {
         showRes();
     }
 
+    static final String[] GPU_MODES = { "AUTO", "GMEM", "SYSMEM" };
+    TextView gpuModeValue;
+    void setGpuMode(int i) { prefs.edit().putInt("gpumode", i).apply(); gpuModeValue.setText(GPU_MODES[Math.max(0, Math.min(2, i))]); }
+
     static final String[] QUALITY = { "AS IN GAME", "MINIMUM", "LOW", "MEDIUM" };
     TextView qualityValue;
     void showQuality() { qualityValue.setText(QUALITY[Math.max(0, Math.min(QUALITY.length - 1, prefs.getInt("quality", 0)))]); }
@@ -794,6 +803,8 @@ public class LauncherActivity extends Activity {
         i.putExtra("hud", prefs.getBoolean("hud", false));
         i.putExtra("relaxed", prefs.getBoolean("relaxed", true));
         i.putExtra("quality", prefs.getInt("quality", 0));
+        i.putExtra("gpumode", prefs.getInt("gpumode", 0));
+        i.putExtra("gpudiag", prefs.getBoolean("gpudiag", false));
         i.putExtra("lang", chosen(textLangs, "lang"));
         i.putExtra("speech", chosen(speechLangs, "speech"));
         i.putExtra("res", prefs.getString("res", ""));

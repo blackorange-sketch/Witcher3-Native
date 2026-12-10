@@ -24,7 +24,7 @@ struct Sample { uint64_t pc; int tid; bool wait; const char* imp; uint64_t calle
 constexpr size_t RING = 1 << 16;
 Sample ring[RING];
 std::atomic<size_t> head{0};
-std::atomic<long> gpuBusySum{0}, gpuN{0}, gpuMhzSum{0}, gpuMhzN{0};
+std::atomic<long> gpuBusySum{0}, gpuN{0}, gpuMhzSum{0}, gpuMhzN{0}, gpuTempSum{0}, gpuTempN{0}, maxMhz{0};
 
 void onProf(int, siginfo_t*, void* uc)
 {
@@ -119,8 +119,21 @@ void startProfiler()
 			std::this_thread::sleep_for(std::chrono::milliseconds(250));
 			int busy = -1;
 			long mhz = -1;
+			auto num = [](const char* path, long& v) { FILE* f = fopen(path, "r"); if (!f) return false; bool ok = fscanf(f, "%ld", &v) == 1; fclose(f); return ok; };
 			if (FILE* f = fopen("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", "r")) { if (fscanf(f, "%d", &busy) != 1) busy = -1; fclose(f); }
-			if (FILE* f = fopen("/sys/class/kgsl/kgsl-3d0/gpuclk", "r")) { long hz; if (fscanf(f, "%ld", &hz) == 1) mhz = hz / 1000000; fclose(f); }
+			long v;
+			if (num("/sys/class/kgsl/kgsl-3d0/clock_mhz", v) && v > 0) mhz = v;
+			else if (num("/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq", v) && v > 0) mhz = v / 1000000;
+			else if (num("/sys/class/kgsl/kgsl-3d0/gpuclk", v) && v > 0) mhz = v / 1000000;
+			if (num("/sys/class/kgsl/kgsl-3d0/temp", v) && v > 0) { gpuTempSum += v > 1000 ? v / 1000 : v; gpuTempN++; }
+			static bool told = false;
+			if (!told && maxMhz.load() == 0)
+			{
+				if (num("/sys/class/kgsl/kgsl-3d0/max_clock_mhz", v) && v > 0) maxMhz = v;
+				else if (num("/sys/class/kgsl/kgsl-3d0/devfreq/max_freq", v) && v > 0) maxMhz = v / 1000000;
+				else maxMhz = -1;
+				told = true;
+			}
 			if (busy >= 0) { gpuBusySum += busy; gpuN++; }
 			if (mhz > 0) { gpuMhzSum += mhz; gpuMhzN++; }
 		}
@@ -177,9 +190,9 @@ void startProfiler()
 					f == "ppoll" || f == "read" || f == "__futex_wait" || f == "sched_yield" || f == "pthread_cond_wait" || f == "pthread_cond_timedwait";
 			};
 			{
-				long gb = gpuBusySum.exchange(0), gn = gpuN.exchange(0), gm = gpuMhzSum.exchange(0), gmn = gpuMhzN.exchange(0);
-				char g[80] = "GPU load unknown";
-				if (gn) snprintf(g, sizeof g, "GPU busy %ld%% at %ld MHz", gb / gn, gmn ? gm / gmn : 0);
+				long gb = gpuBusySum.exchange(0), gn = gpuN.exchange(0), gm = gpuMhzSum.exchange(0), gmn = gpuMhzN.exchange(0), gt = gpuTempSum.exchange(0), gtn = gpuTempN.exchange(0);
+				char g[120] = "GPU load unknown";
+				if (gn) snprintf(g, sizeof g, "GPU busy %ld%%, clock %ld of %ld MHz, %ld C", gb / gn, gmn ? gm / gmn : -1, maxMhz.load(), gtn ? gt / gtn : -1);
 				log("profile: %.1f fps, %zu samples, %s", (frames1 - frames0) / secs, n, g);
 			}
 			auto top = [&](const std::map<std::string, unsigned>& m, size_t k) {
