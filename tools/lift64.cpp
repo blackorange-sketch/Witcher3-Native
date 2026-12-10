@@ -1764,6 +1764,21 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 	head += "\t(void)cf; (void)pf; (void)af; (void)zf; (void)sf; (void)of; (void)df;\n";
 	if (entryFlagNeed(entry)) head += "\tLOADFL();\n";
 	res.code = pre + head + body + "}\n";
+	// The game's own CRT memmove/memcpy and memset (MSVC, SSE/ERMS paths: 8700 call sites) run as the host's
+	// optimized versions (NEON): the same result, a fraction of the time. Only the witcher3.exe addresses, checked
+	// against their first instructions.
+	{
+		auto bytesAt = [&](uint64_t a, size_t n) { std::string b(n, '\0'); if (!r.read(a, (uint8_t*)&b[0], n)) b.clear(); return b; };
+		static const struct { uint64_t addr; const char* sig; size_t len; const char* body; } crt[] = {
+			{0x140e7b9f0ull, "\x4c\x8b\xd9\x4c\x8b\xd2\x49\x83\xf8\x10", 10,   // mov r11,rcx; mov r10,rdx; cmp r8,16: memmove
+			 "\tuint64_t d = c->r[1];\n\tmemmove((void*)(uintptr_t)d, (const void*)(uintptr_t)c->r[2], (size_t)c->r[8]);\n\tc->r[0] = d; c->r[4] += 8;\n"},
+			{0x140e7b770ull, "\x4c\x8b\xd9\x49\x83\xf8\x08", 7,                      // mov r11,rcx; cmp r8,8: memset
+			 "\tuint64_t d = c->r[1];\n\tmemset((void*)(uintptr_t)d, (int)(uint8_t)c->r[2], (size_t)c->r[8]);\n\tc->r[0] = d; c->r[4] += 8;\n"},
+		};
+		for (auto& f : crt)
+			if (entry == f.addr && bytesAt(entry, f.len) == std::string(f.sig, f.len))
+				res.code = pre + "void " + fn(entry) + "(CPU* c)\n{\n" + f.body + "}\n";
+	}
 	return res;
 }
 }
