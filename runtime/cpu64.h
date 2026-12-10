@@ -60,10 +60,13 @@ struct LiftedEntry { uint64_t addr; LiftedFn fn; };
 // The per-site cache of an indirect call holds ONE pointer to an immutable {address, function} entry of the lifted
 // table: an address and a function stored separately could be torn by two threads caching different targets
 // (a virtual call site), and a target would run another function.
-struct ICache { std::atomic<const LiftedEntry*> e{nullptr}; };
+// Two entries per site: a virtual call site that alternates between two classes hits both (each slot on its own
+// is one atomic pointer, so the tear-free property holds).
+struct ICache { std::atomic<const LiftedEntry*> e{nullptr}, e2{nullptr}; };
 void call_target_ic(CPU* c, uint64_t guestAddr, ICache* ic);
 #define ICALL(t_) do { static ICache ic_; uint64_t ta_ = (t_); const LiftedEntry* e_ = ic_.e.load(std::memory_order_acquire); \
-	if (e_ && e_->addr == ta_) e_->fn(c); else call_target_ic(c, ta_, &ic_); } while (0)
+	if (e_ && e_->addr == ta_) e_->fn(c); \
+	else { e_ = ic_.e2.load(std::memory_order_acquire); if (e_ && e_->addr == ta_) e_->fn(c); else call_target_ic(c, ta_, &ic_); } } while (0)
 [[noreturn]] void unsupported(CPU* c, uint64_t va, const char* what);
 
 namespace guest

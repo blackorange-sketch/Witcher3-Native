@@ -103,6 +103,9 @@ void call_target_ic(CPU* c, uint64_t a, ICache* ic)
 	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }
 	if (const LiftedEntry* e = rt::liftedEntryAt(a))
 	{
+		// the newest target in the first slot, the one before in the second
+		const LiftedEntry* prev = ic->e.load(std::memory_order_relaxed);
+		if (prev && prev != e) ic->e2.store(prev, std::memory_order_release);
 		ic->e.store(e, std::memory_order_release);
 		e->fn(c);
 		return;

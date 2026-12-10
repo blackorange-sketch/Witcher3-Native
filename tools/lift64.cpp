@@ -39,6 +39,7 @@ struct Ins
 	bool tableJump = false;      // indirect jump whose cases were recovered
 	uint16_t ru = 0, rk = 0;     // general registers read (a partial write counts as a read) / fully written
 	uint16_t liveAfter = 0xffff; // calls: general registers read afterwards before being written
+	bool rbpFrame = false;       // before this instruction rbp surely holds an address in this function's stack frame
 };
 
 constexpr uint16_t ALLR = 0xffff;
@@ -294,8 +295,11 @@ struct Emit
 		return "(uint64_t)(" + s + ")";
 	}
 
-	// stack-local accesses (base rsp) skip the memory-model barriers
-	static bool local(const cs_x86_op& op) { return op.type == X86_OP_MEM && op.mem.base == X86_REG_RSP; }
+	// stack-local accesses (base rsp, or rbp while it is this function's frame pointer) skip the memory-model barriers
+	bool local(const cs_x86_op& op) const
+	{
+		return op.type == X86_OP_MEM && (op.mem.base == X86_REG_RSP || (op.mem.base == X86_REG_RBP && in && in->rbpFrame));
+	}
 
 	std::string rd(const cs_x86_op& op, const char* eaVar = nullptr, int forceSize = 0)
 	{
@@ -996,6 +1000,17 @@ struct Gen
 					e.line("if (!df) { memset((void*)(uintptr_t)rdi, (int)(uint8_t)rax, (size_t)rcx); rdi += rcx; rcx = 0; }");
 				else if (!cmp && id == X86_INS_MOVSB)
 					e.line("if (!df) { memmove((void*)(uintptr_t)rdi, (const void*)(uintptr_t)rsi, (size_t)rcx); rdi += rcx; rsi += rcx; rcx = 0; }");
+				// the wider ones: a plain fill (vectorised) / a block copy when the areas do not overlap forward, then one
+				// release fence for the memory model instead of an ordered store per element
+				else if (!cmp && (id == X86_INS_STOSW || id == X86_INS_STOSD || id == X86_INS_STOSQ))
+				{
+					const char* t = w == 2 ? "uint16_t" : w == 4 ? "uint32_t" : "uint64_t";
+					e.line(fmt("if (!df) { %s v_ = (%s)rax; for (uint64_t i_ = 0; i_ < rcx; i_++) ::guest::store<%s>(rdi + i_ * %d, v_); rdi += rcx * %d; rcx = 0; "
+						"__atomic_thread_fence(__ATOMIC_RELEASE); }", t, t, t, w, w));
+				}
+				else if (!cmp && (id == X86_INS_MOVSW || id == X86_INS_MOVSD || id == X86_INS_MOVSQ))
+					e.line(fmt("if (!df && (rdi <= rsi || rdi >= rsi + rcx * %d)) { memmove((void*)(uintptr_t)rdi, (const void*)(uintptr_t)rsi, (size_t)(rcx * %d)); "
+						"rdi += rcx * %d; rsi += rcx * %d; rcx = 0; __atomic_thread_fence(__ATOMIC_SEQ_CST); }", w, w, w, w));
 				e.line("while (rcx) {");
 				e.line(body);
 				if (cmp) e.o += flagCode;
@@ -1715,6 +1730,48 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 		}
 	}
 
+	// rbp as a frame pointer: set from rsp (mov rbp, rsp / lea rbp, [rsp+d]) on every path to an instruction, with no
+	// other write of rbp in between (calls keep it: callee-saved). Points reachable from the entry, or from any other
+	// write of rbp (pop rbp, mov rbp, x...), without passing a frame set are not frames; the rest are.
+	{
+		auto setsFrame = [](const Ins& i) {
+			if (i.x.op_count != 2 || i.x.operands[0].type != X86_OP_REG || i.x.operands[0].reg != X86_REG_RBP) return false;
+			const cs_x86_op& b = i.x.operands[1];
+			if (i.id == X86_INS_MOV) return b.type == X86_OP_REG && b.reg == X86_REG_RSP;
+			if (i.id == X86_INS_LEA) return b.type == X86_OP_MEM && b.mem.base == X86_REG_RSP && b.mem.index == X86_REG_INVALID && b.mem.segment == X86_REG_INVALID;
+			return false;
+		};
+		auto writesRbp = [](const Ins& i) {
+			if (i.id == X86_INS_CALL || i.id == X86_INS_PUSH) return false;
+			if (i.rk >> 5 & 1) return true;   // fully written
+			for (int k = 0; k < i.x.op_count; k++)   // a partial register (ebp, bp, bpl) anywhere: assume written
+				if (i.x.operands[k].type == X86_OP_REG && (i.x.operands[k].reg == X86_REG_EBP || i.x.operands[k].reg == X86_REG_BP || i.x.operands[k].reg == X86_REG_BPL)) return true;
+			return i.id == X86_INS_LEAVE;
+		};
+		std::set<uint64_t> nf;
+		std::vector<uint64_t> work;
+		auto succs = [&](const Ins& i, std::vector<uint64_t>& out) { out = i.succ; if (!i.terminal) out.push_back(i.next); };
+		if (code.count(entry)) { nf.insert(entry); work.push_back(entry); }
+		bool anyFrame = false;
+		for (auto& [va, i] : code)
+		{
+			if (setsFrame(i)) { anyFrame = true; continue; }
+			if (writesRbp(i)) { std::vector<uint64_t> n; succs(i, n); for (uint64_t t : n) if (code.count(t) && nf.insert(t).second) work.push_back(t); }
+		}
+		if (anyFrame)
+		{
+			while (!work.empty())
+			{
+				uint64_t va = work.back(); work.pop_back();
+				const Ins& i = code[va];
+				if (setsFrame(i)) continue;
+				std::vector<uint64_t> n; succs(i, n);
+				for (uint64_t t : n) if (code.count(t) && nf.insert(t).second) work.push_back(t);
+			}
+			for (auto& [va, i] : code) i.rbpFrame = !nf.count(va);
+		}
+	}
+
 	std::set<uint64_t> labels;
 	for (auto& [va, i] : code) for (uint64_t s : i.succ) labels.insert(s);
 	for (auto& [va, i] : code)
@@ -1774,6 +1831,13 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 			 "\tuint64_t d = c->r[1];\n\tmemmove((void*)(uintptr_t)d, (const void*)(uintptr_t)c->r[2], (size_t)c->r[8]);\n\tc->r[0] = d; c->r[4] += 8;\n"},
 			{0x140e7b770ull, "\x4c\x8b\xd9\x49\x83\xf8\x08", 7,                      // mov r11,rcx; cmp r8,8: memset
 			 "\tuint64_t d = c->r[1];\n\tmemset((void*)(uintptr_t)d, (int)(uint8_t)c->r[2], (size_t)c->r[8]);\n\tc->r[0] = d; c->r[4] += 8;\n"},
+			// memcmp / strcmp (MSVC returns -1, 0 or 1) and strlen
+			{0x140e7fa20ull, "\x48\x2b\xd1\x49\x83\xf8\x08", 7,                      // sub rdx,rcx; cmp r8,8
+			 "\tint r_ = memcmp((const void*)(uintptr_t)c->r[1], (const void*)(uintptr_t)c->r[2], (size_t)c->r[8]);\n\tc->r[0] = (uint64_t)(int64_t)(r_ < 0 ? -1 : r_ > 0);\n\tc->r[4] += 8;\n"},
+			{0x140e80a70ull, "\x48\x2b\xd1\xf6\xc1\x07", 6,                              // sub rdx,rcx; test cl,7
+			 "\tint r_ = strcmp((const char*)(uintptr_t)c->r[1], (const char*)(uintptr_t)c->r[2]);\n\tc->r[0] = (uint64_t)(uint32_t)(r_ < 0 ? -1 : r_ > 0);\n\tc->r[4] += 8;\n"},
+			{0x140e86490ull, "\x48\x8b\xc1\x48\xf7\xd9\x48\xa9\x07\x00\x00\x00", 12,  // mov rax,rcx; neg rcx; test rax,7
+			 "\tc->r[0] = (uint64_t)strlen((const char*)(uintptr_t)c->r[1]);\n\tc->r[4] += 8;\n"},
 		};
 		for (auto& f : crt)
 			if (entry == f.addr && bytesAt(entry, f.len) == std::string(f.sig, f.len))
