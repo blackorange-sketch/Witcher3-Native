@@ -126,13 +126,9 @@ extern "C" int SDL_main(int argc, char** argv)
 	setenv("DXVK_LOG_LEVEL", "info", 0);
 	// the launcher's DXVK choices: the HUD (frame times, GPU load, draw calls), barriers between draws relaxed
 	// (argv[13], the FPS counter, is drawn by the Java side: DXVK's HUD never showed on this surface and only cost GPU time)
-	// DXVK: 3 shader compiler threads (8 took every core from the game when new shaders came: hitches), placed on
-	// the slow cores by the runtime; relaxed barriers when chosen
-	{
-		std::string cfg = "dxvk.numCompilerThreads = 3";
-		if (argc > 14 && argv[14][0] == '1') cfg += "; d3d11.relaxedBarriers = True";
-		setenv("DXVK_CONFIG", cfg.c_str(), 1);
-	}
+	// DXVK: relaxed barriers when chosen. (Its shader compiler threads stay as many and where DXVK puts them: fewer of
+	// them, or on the slow cores, made the frames that wait for a new shader 0.5-3 s long.)
+	if (argc > 14 && argv[14][0] == '1') setenv("DXVK_CONFIG", "d3d11.relaxedBarriers = True", 1);
 	if (argc > 15) rt::config.quality = atoi(argv[15]);
 	if (argc > 18) rt::config.fpsLimit = atoi(argv[18]);
 	if (argc > 19) rt::config.bigCores = argv[19][0] != '0';

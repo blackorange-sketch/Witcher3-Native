@@ -344,7 +344,7 @@ static bool bigCoreMask(cpu_set_t& set)
 }
 // DXVK's shader compiler threads (dxvk-shader-*) on the slow cores: compiling a new shader then no longer takes a
 // fast core from the game's frame. A watcher places new ones every 2 s.
-static void placeShaderThreads(const cpu_set_t& big)
+[[maybe_unused]] static void placeShaderThreads(const cpu_set_t& big)
 {
 	cpu_set_t little;
 	CPU_ZERO(&little);
@@ -395,7 +395,6 @@ void placeThread()
 		std::string cores;
 		for (int i = 0; i < 64; i++) if (ok && CPU_ISSET(i, &set)) cores += " " + std::to_string(i);
 		log("game threads on the fast cores:%s", ok ? cores.c_str() : " (no clusters found)");
-		if (ok) placeShaderThreads(set);
 	});
 	if (ok == 1) sched_setaffinity(0, sizeof set, &set);
 }
