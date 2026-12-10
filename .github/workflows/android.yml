@@ -74,7 +74,7 @@ jobs:
         id: deps
         with:
           path: deps
-          key: deps-${{ env.SDL2_VERSION }}-${{ env.DXVK_COMMIT }}-${{ hashFiles('android/patches/*') }}-v2
+          key: deps-${{ env.SDL2_VERSION }}-${{ env.DXVK_COMMIT }}-${{ hashFiles('android/patches/*') }}-v3
       - name: SDL2 for Android
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
@@ -106,6 +106,9 @@ jobs:
           cpu_family = 'aarch64'
           cpu = 'armv8'
           endian = 'little'
+          [built-in options]
+          c_args = ['-fno-emulated-tls', '-march=armv8.4-a', '-mno-outline-atomics']
+          cpp_args = ['-fno-emulated-tls', '-march=armv8.4-a', '-mno-outline-atomics']
           CROSS
           sed -i 's/^          //' android.cross
           meson setup dxvk-build dxvk-src --cross-file android.cross --buildtype=release -Denable_d3d8=false -Denable_d3d9=false -Denable_d3d10=false \
