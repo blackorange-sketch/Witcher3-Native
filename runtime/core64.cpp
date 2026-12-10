@@ -332,7 +332,7 @@ void startWatchdog()
 		std::map<ThreadCtx*, uint64_t> prev;
 		for (;;)
 		{
-			sleep(10);
+			std::this_thread::sleep_for(std::chrono::seconds(10));   // (sleep() returned at every SIGPROF of the profiler: 25 lines a second)
 			std::string line;
 			std::lock_guard<std::mutex> l(thrMu);
 			for (ThreadCtx* t : threads)

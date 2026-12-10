@@ -21,6 +21,7 @@ public class GameActivity extends SDLActivity {
         if (android.os.Build.VERSION.SDK_INT >= 28)
             getWindow().getAttributes().layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         hideBars();
+        highRefreshRate();
         fixSurfaceSize();
         if (getIntent().getBooleanExtra("pad", true))
             addContentView(new GamepadView(this), new android.view.ViewGroup.LayoutParams(-1, -1));
@@ -69,6 +70,21 @@ public class GameActivity extends SDLActivity {
                 h.postDelayed(this, 200);
             }
         }, 500);
+    }
+
+    // The screen's fastest mode (120 Hz on most phones; Android may keep 60 for a game it does not know): a frame rate
+    // between 30 and 60 then waits less for the next refresh, and a limit of 40 lands on every third one.
+    private void highRefreshRate() {
+        if (android.os.Build.VERSION.SDK_INT < 23) return;
+        android.view.Display d = getWindowManager().getDefaultDisplay();
+        android.view.Display.Mode cur = d.getMode(), best = cur;
+        for (android.view.Display.Mode m : d.getSupportedModes())
+            if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight() && m.getRefreshRate() > best.getRefreshRate())
+                best = m;
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.preferredDisplayModeId = best.getModeId();
+        lp.preferredRefreshRate = best.getRefreshRate();
+        getWindow().setAttributes(lp);
     }
 
     // The surface's buffers at the game's own resolution: the display hardware stretches them to the screen for free.
@@ -143,7 +159,8 @@ public class GameActivity extends SDLActivity {
             getIntent().getBooleanExtra("relaxed", true) ? "1" : "0",
             String.valueOf(getIntent().getIntExtra("quality", 0)),
             String.valueOf(getIntent().getIntExtra("gpumode", 0)),
-            getIntent().getBooleanExtra("gpudiag", false) ? "1" : "0" };
+            getIntent().getBooleanExtra("gpudiag", false) ? "1" : "0",
+            String.valueOf(getIntent().getIntExtra("fpslimit", 0)) };
     }
 
     private static String str(String s) {

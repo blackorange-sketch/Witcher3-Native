@@ -119,6 +119,7 @@ extern "C" int SDL_main(int argc, char** argv)
 	// (argv[13], the FPS counter, is drawn by the Java side: DXVK's HUD never showed on this surface and only cost GPU time)
 	if (argc > 14 && argv[14][0] == '1') setenv("DXVK_CONFIG", "d3d11.relaxedBarriers = True", 1);
 	if (argc > 15) rt::config.quality = atoi(argv[15]);
+	if (argc > 18) rt::config.fpsLimit = atoi(argv[18]);
 	// Turnip's rendering mode (it draws a render pass in the on-chip tile memory, GMEM, or straight to memory, sysmem)
 	// and its diagnostics: perf warnings (why a pass fell back to sysmem, slow paths) into w3native/mesa.log
 	{
@@ -135,6 +136,7 @@ extern "C" int SDL_main(int argc, char** argv)
 		if (!tu.empty()) setenv("TU_DEBUG", tu.c_str(), 1);
 		rt::log("Turnip: TU_DEBUG=%s", tu.empty() ? "(none)" : tu.c_str());
 	}
+	rt::log("frame limit: %d", rt::config.fpsLimit);
 	rt::log("DXVK: HUD %s, relaxed barriers %s", getenv("DXVK_HUD") ? "on" : "off", getenv("DXVK_CONFIG") ? "on" : "off");
 	rt::log("Witcher 3 Native " W3_BUILD_STR ": game %s, data %s, driver %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str(),
 		rt::config.vkDriver.empty() ? "system" : rt::config.vkDriver.c_str());

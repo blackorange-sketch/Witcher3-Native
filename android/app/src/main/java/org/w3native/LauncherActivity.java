@@ -232,6 +232,10 @@ public class LauncherActivity extends Activity {
         driverValue.setGravity(Gravity.END);
         drvRow.addView(driverValue);
         toggleRow(pg, "USE TURNIP", "Off: the system Vulkan driver", "turnip", true);
+        fpsValue = chooserRow(pg, "FRAME LIMIT", "Even frame times instead of a wandering rate (40: smooth on a 120 Hz screen)",
+                d -> setFps((fpsIndex() + d + FPS.length) % FPS.length),
+                () -> { List<String> n = new ArrayList<>(); for (int v : FPS) n.add(v == 0 ? "OFF" : v + " FPS"); pickFrom("FRAME LIMIT", n, fpsIndex(), i -> { setFps(i); bump(fpsValue); }); });
+        setFps(fpsIndex());
         toggleRow(pg, "SCREEN SCALER", "The display stretches the game's picture to the screen, not the GPU (faster)", "scaler", true);
         toggleRow(pg, "RELAXED BARRIERS", "Fewer waits between draws on the GPU (faster; rare glitches)", "relaxed", true);
         toggleRow(pg, "FPS COUNTER", "The frame rate and frame time at the top of the screen", "hud", false);
@@ -561,6 +565,11 @@ public class LauncherActivity extends Activity {
         showRes();
     }
 
+    static final int[] FPS = { 0, 30, 40, 45, 60 };
+    TextView fpsValue;
+    int fpsIndex() { int v = prefs.getInt("fpslimit", 0); for (int i = 0; i < FPS.length; i++) if (FPS[i] == v) return i; return 0; }
+    void setFps(int i) { prefs.edit().putInt("fpslimit", FPS[i]).apply(); fpsValue.setText(FPS[i] == 0 ? "OFF" : FPS[i] + " FPS"); }
+
     static final String[] GPU_MODES = { "AUTO", "GMEM", "SYSMEM" };
     TextView gpuModeValue;
     void setGpuMode(int i) { prefs.edit().putInt("gpumode", i).apply(); gpuModeValue.setText(GPU_MODES[Math.max(0, Math.min(2, i))]); }
@@ -806,6 +815,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("quality", prefs.getInt("quality", 0));
         i.putExtra("gpumode", prefs.getInt("gpumode", 0));
         i.putExtra("scaler", prefs.getBoolean("scaler", true));
+        i.putExtra("fpslimit", prefs.getInt("fpslimit", 0));
         i.putExtra("gpudiag", prefs.getBoolean("gpudiag", false));
         i.putExtra("lang", chosen(textLangs, "lang"));
         i.putExtra("speech", chosen(speechLangs, "speech"));

@@ -1,3 +1,5 @@
+#include <ctime>
+#include <cerrno>
 // DXGI and D3D11 through DXVK (libdxvk_dxgi.so, libdxvk_d3d11.so). The entry points are imports; everything after
 // that is COM calls on the DXVK objects themselves (hostcall64.cpp). The swap chain creation is translated so the
 // game's window handle becomes the host window that DXVK's WSI draws into.
@@ -48,9 +50,25 @@ void loadDxvk()
 	});
 }
 
+static uint64_t nowNs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec; }
+
 // IDXGISwapChain::Present (vtable 8) counted: the loading screen of the Android app goes when frames come
 void present(CPU* c, uint64_t addr)
 {
+	// the launcher's frame limit: even frame times (40 on a 120 Hz screen: every third refresh) instead of a rate
+	// that wanders between refreshes and stutters
+	if (config.fpsLimit > 0)
+	{
+		static uint64_t next = 0;
+		uint64_t period = 1000000000ull / (uint64_t)config.fpsLimit, now = nowNs();
+		if (next > now && next - now < period * 2)
+		{
+			timespec ts{(time_t)(next / 1000000000ull), (long)(next % 1000000000ull)};
+			while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {}
+			next += period;
+		}
+		else next = now + period;
+	}
 	using F = int32_t (*)(uint64_t, uint64_t, uint64_t);
 	c->r[RAX] = (uint32_t)((F)(uintptr_t)addr)(arg(c, 0), (uint32_t)arg(c, 1), (uint32_t)arg(c, 2));
 	framesPresented.fetch_add(1, std::memory_order_relaxed);

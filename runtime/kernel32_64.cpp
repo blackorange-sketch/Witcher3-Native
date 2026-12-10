@@ -1,3 +1,5 @@
+#include <cerrno>
+#include <ctime>
 // KERNEL32: process and thread information, time, memory, synchronisation, TLS, strings and code pages, modules.
 // Files are in files64.cpp.
 #include <malloc.h>
@@ -145,8 +147,17 @@ static void toSystemTime(uint64_t st, uint64_t ft)
 	s[4] = (uint16_t)tm.tm_hour; s[5] = (uint16_t)tm.tm_min; s[6] = (uint16_t)tm.tm_sec; s[7] = (uint16_t)(ft / 10000 % 1000);
 }
 IMPORT(KERNEL32, GetTickCount) { ret(c, (uint32_t)(nowNs() / 1000000)); }
-IMPORT(KERNEL32, QueryPerformanceCounter) { guest::store<uint64_t>(arg(c, 0), nowNs() / 100); ret(c, 1); }
-IMPORT(KERNEL32, QueryPerformanceFrequency) { guest::store<uint64_t>(arg(c, 0), 10000000ull); ret(c, 1); }
+// The performance counter: on ARM64 the generic timer itself (cntvct_el0, 19.2 MHz on Snapdragon), read in one
+// instruction; the render thread asks for it in its wait loops (clock_gettime through the vDSO was 13% of its time).
+#if defined(__aarch64__)
+static inline uint64_t perfCounter() { uint64_t v; asm volatile("mrs %0, cntvct_el0" : "=r"(v)); return v; }
+static inline uint64_t perfFrequency() { uint64_t f; asm volatile("mrs %0, cntfrq_el0" : "=r"(f)); return f ? f : 19200000ull; }
+#else
+static inline uint64_t perfCounter() { return nowNs() / 100; }
+static inline uint64_t perfFrequency() { return 10000000ull; }
+#endif
+IMPORT(KERNEL32, QueryPerformanceCounter) { guest::store<uint64_t>(arg(c, 0), perfCounter()); ret(c, 1); }
+IMPORT(KERNEL32, QueryPerformanceFrequency) { guest::store<uint64_t>(arg(c, 0), perfFrequency()); ret(c, 1); }
 IMPORT(KERNEL32, GetSystemTimeAsFileTime) { guest::store<uint64_t>(arg(c, 0), fileTimeNow()); }
 IMPORT(KERNEL32, GetSystemTime) { toSystemTime(arg(c, 0), fileTimeNow()); }
 IMPORT(KERNEL32, GetLocalTime)
@@ -173,12 +184,15 @@ IMPORT(KERNEL32, CompareFileTime)
 	ret(c, a < b ? (uint64_t)-1 : a > b ? 1 : 0);
 }
 IMPORT(KERNEL32, GetTimeZoneInformation) { memset(ptr<void>(arg(c, 0)), 0, 172); ret(c, 0); }
-IMPORT(KERNEL32, Sleep)
+// the whole time even when a signal (the profiler's SIGPROF) cuts the sleep short: usleep would return early
+static void sleepMs(uint32_t ms)
 {
-	uint32_t ms = (uint32_t)arg(c, 0);
-	if (ms == 0) sched_yield(); else usleep(ms * 1000u);
+	if (ms == 0) { sched_yield(); return; }
+	timespec ts{(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
+	while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {}
 }
-IMPORT(KERNEL32, SleepEx) { uint32_t ms = (uint32_t)arg(c, 0); if (ms == 0) sched_yield(); else usleep(ms * 1000u); ret(c, 0); }
+IMPORT(KERNEL32, Sleep) { sleepMs((uint32_t)arg(c, 0)); }
+IMPORT(KERNEL32, SleepEx) { sleepMs((uint32_t)arg(c, 0)); ret(c, 0); }
 IMPORT(KERNEL32, SwitchToThread) { sched_yield(); ret(c, 1); }
 
 // ---------------------------------------------------------------------------------------------------------------
