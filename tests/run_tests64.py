@@ -161,6 +161,10 @@ T("pextrw pinsrw", LD + "pextrw eax, xmm0, 3\npinsrw xmm1, ebx, 5\npinsrw xmm9, 
 T("psrldq pslldq", LD + "psrldq xmm0, 3\npslldq xmm1, 7" + ST)
 for op in ["psllw", "pslld", "psllq", "psrlw", "psrld", "psrlq", "psraw", "psrad"]:
     T(f"{op} imm", LD + f"{op} xmm0, 5\n{op} xmm1, 13" + ST)
+    T(f"{op} imm wide", LD + f"{op} xmm0, 40\n{op} xmm1, 70" + ST)
+for op in ["paddb", "psubb", "psubw", "pcmpeqw", "pcmpgtb", "pcmpgtw"]:
+    T(f"sse {op}", LD + f"{op} xmm0, xmm1\n{op} xmm1, xmm9" + ST)
+T("cmpps unordered", f"pcmpeqd xmm2, xmm2\npsrld xmm2, 1\n" + LD + "orps xmm1, xmm2\nmovaps xmm3, xmm0\ncmpunordps xmm0, xmm1\ncmpnltps xmm3, xmm1\nmovaps xmm1, xmm3" + ST)
 for imm in [0x0c, 0x0d, 0x00, 0x01, 0x04, 0x08, 0x18, 0x38, 0x4c, 0x44]:
     T(f"pcmpistri {imm:#x}", "mov rsi, 0x20001000\nmovdqu xmm0, [rsi]\nmovdqu xmm1, [rsi+0x10]\npcmpistri xmm0, xmm1, " + str(imm), 0xc5 & ~0x04 & ~0x10, 1)
     T(f"pcmpistri strings {imm:#x}", "mov rax, 0x0000006f6c6c6568\nmovq xmm0, rax\nmov rax, 0x6c6c656820796568\nmov rdx, 0x000000006f6c6c6f\nmovq xmm1, rax\nmovq xmm2, rdx\npunpcklqdq xmm1, xmm2\npcmpistri xmm0, xmm1, " + str(imm), 0xc1, 1)

@@ -391,6 +391,7 @@ struct Gen
 	std::map<uint64_t, Ins>* code;
 	std::vector<std::string> unsup;
 	bool abi = true;
+	uint16_t xused = 0;   // xmm registers the function touches: kept in C locals x0..x15
 
 	// the hand-over at calls: SAVE all / LOAD all, or under the ABI the volatile registers and rsp out and back only
 	// the volatile registers read after the call
@@ -400,7 +401,7 @@ struct Gen
 		if (!abi) return "LOAD();";
 		std::string o = "rsp = c->r[4];";
 		for (int k = 0; k < 16; k++) if ((VOLATILE & in.liveAfter) >> k & 1) o += fmt(" %s = c->r[%d];", regName[k], k);
-		return o;
+		return o + " XLV;";
 	}
 
 	bool isLocal(uint64_t t) { return code->count(t) && !(t != entry && funcs && funcs->count(t)); }
@@ -526,7 +527,7 @@ struct Gen
 		auto isX = [&](const cs_x86_op& o) { return o.type == X86_OP_REG && o.reg >= X86_REG_XMM0 && o.reg <= X86_REG_XMM15; };
 		auto isMM = [&](const cs_x86_op& o) { return o.type == X86_OP_REG && o.reg >= X86_REG_MM0 && o.reg <= X86_REG_MM7; };
 		auto xi = [&](const cs_x86_op& o) { return (int)(o.reg - X86_REG_XMM0); };
-		auto X = [&](const cs_x86_op& o) { return fmt("c->xmm[%d]", xi(o)); };
+		auto X = [&](const cs_x86_op& o) { xused |= (uint16_t)(1u << xi(o)); return fmt("x%d", xi(o)); };
 		auto src128 = [&](const cs_x86_op& o) { return isX(o) ? X(o) : "ld128(" + e.ea(o) + ")"; };
 		auto srcF = [&](const cs_x86_op& o) { return isX(o) ? X(o) + ".f[0]" : "ldf32(" + e.ea(o) + ")"; };
 		auto srcD = [&](const cs_x86_op& o) { return isX(o) ? X(o) + ".d[0]" : "ldf64(" + e.ea(o) + ")"; };
@@ -567,7 +568,38 @@ struct Gen
 			}
 			bool sh = lane && (id == X86_INS_PSLLW || id == X86_INS_PSLLD || id == X86_INS_PSLLQ || id == X86_INS_PSRLW || id == X86_INS_PSRLD || id == X86_INS_PSRLQ || id == X86_INS_PSRAW || id == X86_INS_PSRAD);
 			std::string d = X(op(0));
-			if (lane)
+			const char* vec = nullptr;   // a plain vector expression of a (dest) and b (source)
+			switch (id)
+			{
+			case X86_INS_PADDB: vec = "a.vb + b.vb"; break; case X86_INS_PADDW: vec = "a.vw + b.vw"; break;
+			case X86_INS_PADDD: vec = "a.vu + b.vu"; break; case X86_INS_PADDQ: vec = "a.vq + b.vq"; break;
+			case X86_INS_PSUBB: vec = "a.vb - b.vb"; break; case X86_INS_PSUBW: vec = "a.vw - b.vw"; break;
+			case X86_INS_PSUBD: vec = "a.vu - b.vu"; break; case X86_INS_PSUBQ: vec = "a.vq - b.vq"; break;
+			case X86_INS_PMULLW: vec = "a.vw * b.vw"; break;
+			case X86_INS_PCMPEQB: vec = "(v16u)(a.vb == b.vb)"; break; case X86_INS_PCMPEQW: vec = "(v8u)(a.vw == b.vw)"; break;
+			case X86_INS_PCMPEQD: vec = "(v4u)(a.vu == b.vu)"; break;
+			case X86_INS_PCMPGTB: vec = "(v16u)(a.vsb > b.vsb)"; break; case X86_INS_PCMPGTW: vec = "(v8u)(a.vsw > b.vsw)"; break;
+			case X86_INS_PCMPGTD: vec = "(v4u)(a.vi > b.vi)"; break;
+			default: break;
+			}
+			if (vec && op(1).type != X86_OP_IMM)
+			{
+				e.line("{ X128 a = " + d + ", b = " + src128(op(1)) + ", r; r.vq = (v2u)(" + vec + "); " + d + " = r; }");
+				handled = true;
+			}
+			else if (lane && sh && op(1).type == X86_OP_IMM && (id == X86_INS_PSLLD || id == X86_INS_PSRLD || id == X86_INS_PSRAD || id == X86_INS_PSLLQ || id == X86_INS_PSRLQ ||
+				id == X86_INS_PSLLW || id == X86_INS_PSRLW || id == X86_INS_PSRAW))
+			{
+				unsigned n = (unsigned)op(1).imm & 0xffu;
+				bool w16 = id == X86_INS_PSLLW || id == X86_INS_PSRLW || id == X86_INS_PSRAW, q64 = id == X86_INS_PSLLQ || id == X86_INS_PSRLQ;
+				unsigned bits = w16 ? 16 : q64 ? 64 : 32;
+				bool sra = id == X86_INS_PSRAD || id == X86_INS_PSRAW, left = id == X86_INS_PSLLD || id == X86_INS_PSLLQ || id == X86_INS_PSLLW;
+				const char* v = w16 ? (sra ? "vsw" : "vw") : q64 ? "vq" : (sra ? "vi" : "vu");
+				if (n >= bits && !sra) e.line(d + ".vq = (v2u){0, 0};");
+				else e.line(fmt("%s.%s = %s.%s %s %u;", d.c_str(), v, d.c_str(), v, left ? "<<" : ">>", n >= bits ? bits - 1 : n));
+				handled = true;
+			}
+			else if (lane)
 			{
 				if (sh && op(1).type == X86_OP_IMM) e.line(fmt("{ uint64_t n = %uu; %s.q[0] = %s(%s.q[0], n); %s.q[1] = %s(%s.q[1], n); }", (unsigned)op(1).imm & 0xffu, d.c_str(), lane, d.c_str(), d.c_str(), lane, d.c_str()));
 				else if (sh) e.line("{ uint64_t n = " + src128(op(1)) + ".q[0]; " + d + ".q[0] = " + lane + "(" + d + ".q[0], n); " + d + ".q[1] = " + lane + "(" + d + ".q[1], n); }");
@@ -1049,6 +1081,14 @@ struct Gen
 		case X86_INS_ADDPS: case X86_INS_SUBPS: case X86_INS_MULPS: case X86_INS_DIVPS: case X86_INS_MINPS: case X86_INS_MAXPS:
 		case X86_INS_SQRTPS: case X86_INS_RCPPS: case X86_INS_RSQRTPS:
 		{
+			if (id == X86_INS_ADDPS || id == X86_INS_SUBPS || id == X86_INS_MULPS || id == X86_INS_DIVPS || id == X86_INS_MINPS || id == X86_INS_MAXPS)
+			{
+				std::string a = X(op(0)) + ".vf";
+				std::string r = id == X86_INS_ADDPS ? a + " + b.vf" : id == X86_INS_SUBPS ? a + " - b.vf" : id == X86_INS_MULPS ? a + " * b.vf" : id == X86_INS_DIVPS ? a + " / b.vf"
+					: id == X86_INS_MINPS ? "vsel(" + a + " < b.vf, " + a + ", b.vf)" : "vsel(" + a + " > b.vf, " + a + ", b.vf)";
+				e.line("{ X128 b = " + src128(op(1)) + "; " + a + " = " + r + "; }");
+				break;
+			}
 			std::string d = X(op(0)) + ".f[k]";
 			std::string r = id == X86_INS_ADDPS ? d + " + b.f[k]" : id == X86_INS_SUBPS ? d + " - b.f[k]" : id == X86_INS_MULPS ? d + " * b.f[k]" : id == X86_INS_DIVPS ? d + " / b.f[k]"
 				: id == X86_INS_MINPS ? "sse_min(" + d + ", b.f[k])" : id == X86_INS_MAXPS ? "sse_max(" + d + ", b.f[k])" : id == X86_INS_SQRTPS ? "sqrtf(b.f[k])"
@@ -1071,6 +1111,13 @@ struct Gen
 		}
 		case X86_INS_ADDPD: case X86_INS_SUBPD: case X86_INS_MULPD: case X86_INS_DIVPD: case X86_INS_MINPD: case X86_INS_MAXPD: case X86_INS_SQRTPD:
 		{
+			if (id == X86_INS_ADDPD || id == X86_INS_SUBPD || id == X86_INS_MULPD || id == X86_INS_DIVPD)
+			{
+				std::string a = X(op(0)) + ".vd";
+				const char* o = id == X86_INS_ADDPD ? " + " : id == X86_INS_SUBPD ? " - " : id == X86_INS_MULPD ? " * " : " / ";
+				e.line("{ X128 b = " + src128(op(1)) + "; " + a + " = " + a + o + "b.vd; }");
+				break;
+			}
 			std::string d = X(op(0)) + ".d[k]";
 			std::string r = id == X86_INS_ADDPD ? d + " + b.d[k]" : id == X86_INS_SUBPD ? d + " - b.d[k]" : id == X86_INS_MULPD ? d + " * b.d[k]" : id == X86_INS_DIVPD ? d + " / b.d[k]"
 				: id == X86_INS_MINPD ? "sse_mind(" + d + ", b.d[k])" : id == X86_INS_MAXPD ? "sse_maxd(" + d + ", b.d[k])" : "sqrt(b.d[k])";
@@ -1082,9 +1129,9 @@ struct Gen
 		{
 			if (!isX(op(0))) { ok = false; break; }
 			bool andn = id == X86_INS_ANDNPS || id == X86_INS_ANDNPD || id == X86_INS_PANDN;
-			const char* o = (id == X86_INS_ANDPS || id == X86_INS_ANDPD || id == X86_INS_PAND) ? "a & b.q[k]" : (id == X86_INS_ORPS || id == X86_INS_ORPD || id == X86_INS_POR) ? "a | b.q[k]"
-				: andn ? "~a & b.q[k]" : "a ^ b.q[k]";
-			e.line("{ X128 b = " + src128(op(1)) + "; for (int k = 0; k < 2; k++) { uint64_t a = " + X(op(0)) + ".q[k]; " + X(op(0)) + ".q[k] = " + o + "; } }");
+			const char* o = (id == X86_INS_ANDPS || id == X86_INS_ANDPD || id == X86_INS_PAND) ? "a.vq & b.vq" : (id == X86_INS_ORPS || id == X86_INS_ORPD || id == X86_INS_POR) ? "a.vq | b.vq"
+				: andn ? "~a.vq & b.vq" : "a.vq ^ b.vq";
+			e.line("{ X128 a = " + X(op(0)) + ", b = " + src128(op(1)) + "; " + X(op(0)) + ".vq = " + o + "; }");
 			break;
 		}
 		case X86_INS_COMISS: case X86_INS_UCOMISS: case X86_INS_COMISD: case X86_INS_UCOMISD:
@@ -1127,9 +1174,8 @@ struct Gen
 		case X86_INS_SHUFPS:
 		{
 			unsigned im = (unsigned)op(2).imm & 0xff;
-			e.line("{ X128 d = " + X(op(0)) + ", s = " + src128(op(1)) + ";");
-			e.line(fmt("%s.f[0] = d.f[%u]; %s.f[1] = d.f[%u]; %s.f[2] = s.f[%u]; %s.f[3] = s.f[%u]; }",
-				X(op(0)).c_str(), im & 3, X(op(0)).c_str(), (im >> 2) & 3, X(op(0)).c_str(), (im >> 4) & 3, X(op(0)).c_str(), (im >> 6) & 3));
+			e.line("{ X128 d = " + X(op(0)) + ", s = " + src128(op(1)) + "; " + X(op(0)) + fmt(".vu = __builtin_shufflevector(d.vu, s.vu, %u, %u, %u, %u); }",
+				im & 3, (im >> 2) & 3, 4 + ((im >> 4) & 3), 4 + ((im >> 6) & 3)));
 			break;
 		}
 		case X86_INS_SHUFPD:
@@ -1141,9 +1187,7 @@ struct Gen
 		case X86_INS_UNPCKLPS: case X86_INS_UNPCKHPS:
 		{
 			int b0 = id == X86_INS_UNPCKLPS ? 0 : 2;
-			e.line("{ X128 d = " + X(op(0)) + ", s = " + src128(op(1)) + ";");
-			e.line(fmt("%s.f[0] = d.f[%d]; %s.f[1] = s.f[%d]; %s.f[2] = d.f[%d]; %s.f[3] = s.f[%d]; }",
-				X(op(0)).c_str(), b0, X(op(0)).c_str(), b0, X(op(0)).c_str(), b0 + 1, X(op(0)).c_str(), b0 + 1));
+			e.line("{ X128 d = " + X(op(0)) + ", s = " + src128(op(1)) + "; " + X(op(0)) + fmt(".vu = __builtin_shufflevector(d.vu, s.vu, %d, %d, %d, %d); }", b0, 4 + b0, b0 + 1, 5 + b0));
 			break;
 		}
 		case X86_INS_UNPCKLPD: case X86_INS_UNPCKHPD:
@@ -1152,7 +1196,12 @@ struct Gen
 			e.line("{ X128 d = " + X(op(0)) + ", s = " + src128(op(1)) + fmt("; %s.q[0] = d.q[%d]; %s.q[1] = s.q[%d]; }", X(op(0)).c_str(), k, X(op(0)).c_str(), k));
 			break;
 		}
-		case X86_INS_PSHUFD: e.line("{ X128 s = " + src128(op(1)) + "; " + X(op(0)) + fmt(" = xmm_pshufd(s, %uu); }", (unsigned)op(2).imm & 0xff)); break;
+		case X86_INS_PSHUFD:
+		{
+			unsigned im = (unsigned)op(2).imm & 0xff;
+			e.line("{ X128 s = " + src128(op(1)) + "; " + X(op(0)) + fmt(".vu = __builtin_shufflevector(s.vu, s.vu, %u, %u, %u, %u); }", im & 3, (im >> 2) & 3, (im >> 4) & 3, (im >> 6) & 3));
+			break;
+		}
 		case X86_INS_PSHUFLW: e.line("{ X128 s = " + src128(op(1)) + "; " + X(op(0)) + fmt(" = xmm_pshuflw(s, %uu); }", (unsigned)op(2).imm & 0xff)); break;
 		case X86_INS_PSHUFHW: e.line("{ X128 s = " + src128(op(1)) + "; " + X(op(0)) + fmt(" = xmm_pshufhw(s, %uu); }", (unsigned)op(2).imm & 0xff)); break;
 		case X86_INS_PEXTRW:
@@ -1173,7 +1222,11 @@ struct Gen
 			if (pr < 0) { ok = false; break; }
 			char a = m[m.size() - 2], b = m.back();
 			if (a == 's' && b == 's') e.line("{ float b = " + srcF(op(1)) + "; " + X(op(0)) + fmt(".u[0] = sse_cmp(%d, ", pr) + X(op(0)) + ".f[0], b); }");
-			else if (a == 'p' && b == 's') e.line("{ X128 b = " + src128(op(1)) + "; for (int k = 0; k < 4; k++) " + X(op(0)) + fmt(".u[k] = sse_cmp(%d, ", pr) + X(op(0)) + ".f[k], b.f[k]); }");
+			else if (a == 'p' && b == 's')
+			{
+				static const char* vc[] = {"x == y", "x < y", "x <= y", "(x != x) | (y != y)", "x != y", "~(x < y)", "~(x <= y)", "(x == x) & (y == y)"};
+				e.line("{ v4f x = " + X(op(0)) + ".vf, y = " + src128(op(1)) + ".vf; " + X(op(0)) + ".vi = " + vc[pr] + "; }");
+			}
 			else if (a == 's' && b == 'd') e.line("{ double b = " + srcD(op(1)) + "; " + X(op(0)) + fmt(".q[0] = sse_cmpd(%d, ", pr) + X(op(0)) + ".d[0], b); }");
 			else e.line("{ X128 b = " + src128(op(1)) + "; for (int k = 0; k < 2; k++) " + X(op(0)) + fmt(".q[k] = sse_cmpd(%d, ", pr) + X(op(0)) + ".d[k], b.d[k]); }");
 			break;
@@ -1689,13 +1742,28 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 	res.unsupported = g.unsup;
 	if (!opt.emit) return res;
 
+	// xmm registers live in C locals (so guest memory accesses need not reload them: guest pointers may alias CPU),
+	// handed over through CPU at calls and exits like the general registers. Win64 ABI: xmm0-5 are volatile, the
+	// callee keeps xmm6-15 itself, so a call takes out and back only xmm0-5 (all of them without the ABI).
+	std::string xdecl, xsa, xla, xsv, xlv;
+	for (int k = 0; k < 16; k++) if (g.xused >> k & 1)
+	{
+		xdecl += fmt(" x%d = c->xmm[%d],", k, k);
+		xsa += fmt(" c->xmm[%d] = x%d;", k, k);
+		xla += fmt(" x%d = c->xmm[%d];", k, k);
+		if (k < 6) { xsv += fmt(" c->xmm[%d] = x%d;", k, k); xlv += fmt(" x%d = c->xmm[%d];", k, k); }
+	}
+	if (!opt.abi) { xsv = xsa; xlv = xla; }
+	std::string pre = "#undef XSA\n#undef XLA\n#undef XSV\n#undef XLV\n#define XSA" + xsa + "\n#define XLA" + xla + "\n#define XSV" + xsv + "\n#define XLV" + xlv + "\n";
+
 	std::string head = "void " + fn(entry) + "(CPU* c)\n{\n";
 	head += "\tuint64_t rax = c->r[0], rcx = c->r[1], rdx = c->r[2], rbx = c->r[3], rsp = c->r[4], rbp = c->r[5], rsi = c->r[6], rdi = c->r[7];\n";
 	head += "\tuint64_t r8 = c->r[8], r9 = c->r[9], r10 = c->r[10], r11 = c->r[11], r12 = c->r[12], r13 = c->r[13], r14 = c->r[14], r15 = c->r[15];\n";
+	if (!xdecl.empty()) { xdecl.pop_back(); head += "\tX128" + xdecl + ";\n"; }
 	head += "\tuint8_t cf = 0, pf = 0, af = 0, zf = 0, sf = 0, of = 0, df = (uint8_t)c->df;\n";
 	head += "\t(void)cf; (void)pf; (void)af; (void)zf; (void)sf; (void)of; (void)df;\n";
 	if (entryFlagNeed(entry)) head += "\tLOADFL();\n";
-	res.code = head + body + "}\n";
+	res.code = pre + head + body + "}\n";
 	return res;
 }
 }

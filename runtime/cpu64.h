@@ -6,10 +6,22 @@
 #include <cstdint>
 #include <cstring>
 
+typedef float v4f __attribute__((vector_size(16)));
+typedef double v2d __attribute__((vector_size(16)));
+typedef int32_t v4i __attribute__((vector_size(16)));
+typedef uint32_t v4u __attribute__((vector_size(16)));
+typedef int64_t v2i __attribute__((vector_size(16)));
+typedef uint64_t v2u __attribute__((vector_size(16)));
+typedef int16_t v8i __attribute__((vector_size(16)));
+typedef uint16_t v8u __attribute__((vector_size(16)));
+typedef int8_t v16i __attribute__((vector_size(16)));
+typedef uint8_t v16u __attribute__((vector_size(16)));
 struct X128
 {
 	union
 	{
+		// whole-register views: the lifter writes packed SSE operations as vector expressions (NEON on ARM64)
+		v4f vf; v2d vd; v4i vi; v4u vu; v2i vsq; v2u vq; v8i vsw; v8u vw; v16i vsb; v16u vb;
 		float f[4];
 		uint32_t u[4];
 		int32_t i[4];
