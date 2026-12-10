@@ -22,7 +22,10 @@
 
 namespace
 {
-struct Sample { uint64_t pc; int tid; bool wait; const char* imp; uint64_t caller, host, t; };
+struct Sample { uint64_t pc; int tid; bool wait, focus; const char* imp; uint64_t caller, host, t; };
+// a sample the focus sampler asked for (the main and presenting threads, 500 a second each: hitches need detail);
+// the 20 s report leaves them out so its shares stay even
+std::atomic<int> focusPending[2];
 constexpr size_t RING = 1 << 16;
 Sample ring[RING];
 std::atomic<size_t> head{0};
@@ -57,8 +60,10 @@ void onProf(int, siginfo_t*, void* uc)
 	}
 	timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
+	bool focus = false;
+	for (auto& f : focusPending) { int e = tid; if (f.compare_exchange_strong(e, 0)) focus = true; }
 	size_t i = head.fetch_add(1, std::memory_order_relaxed);
-	ring[i % RING] = {pc, tid, wait, imp, caller, host, (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec};
+	ring[i % RING] = {pc, tid, wait, focus, imp, caller, host, (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec};
 }
 
 std::string name(uint64_t pc);
@@ -146,6 +151,7 @@ std::string name(uint64_t pc)
 
 namespace rt
 {
+std::atomic<int> focusTids[2];
 void noteHitch(uint64_t from, uint64_t to)
 {
 	std::lock_guard<std::mutex> l(hitchMu);
@@ -179,6 +185,16 @@ void startProfiler()
 			if (tids.empty()) continue;
 			int tid = tids[k++ % tids.size()];
 			if (tid != (int)syscall(SYS_gettid)) syscall(SYS_tgkill, getpid(), tid, SIGPROF);
+		}
+	}).detach();
+	// the focus sampler: the main thread and the presenting thread every 2 ms
+	std::thread([] {
+		for (;;)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			int ids[2] = {focusTids[0].load(), focusTids[1].load()};
+			for (int j = 0; j < 2; j++)
+				if (ids[j] > 0) { focusPending[j].store(ids[j]); syscall(SYS_tgkill, getpid(), ids[j], SIGPROF); }
 		}
 	}).detach();
 	// the GPU's load (Adreno: kgsl sysfs, when the app may read it), sampled every 0.25 s: is the frame rate the GPU's?
@@ -232,6 +248,7 @@ void startProfiler()
 			for (size_t i = done; i < end; i++)
 			{
 				const Sample& s = ring[i % RING];
+				if (s.focus) continue;
 				std::string nm;
 				if (s.wait) nm = "syscall";
 				else

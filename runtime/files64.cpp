@@ -1,3 +1,4 @@
+#include <ctime>
 // Files, directories and file mappings. Guest paths (C:\Witcher3\...) are mapped to host paths by rt::hostPath.
 #include <dirent.h>
 #include <errno.h>
@@ -316,7 +317,25 @@ IMPORT(KERNEL32, CreateDirectoryW)
 	ret(c, 1);
 }
 IMPORT(KERNEL32, RemoveDirectoryW) { std::string hp = hostPath(narrow(wstr(arg(c, 0)))); invalidateDirCache(hp); ret(c, rmdir(hp.c_str()) == 0); }
-IMPORT(KERNEL32, DeleteFileW) { std::string hp = hostPath(narrow(wstr(arg(c, 0)))); invalidateDirCache(hp); ret(c, unlink(hp.c_str()) == 0); }
+// slow file operations (shared storage is slow) and the first ones of each kind, into the log: what the game
+// copies and deletes while it runs
+static uint64_t msNow() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
+static void noteFileOp(const char* what, const std::string& a, const std::string& b, uint64_t t0)
+{
+	static std::atomic<int> count{0};
+	uint64_t ms = msNow() - t0;
+	int n = count.fetch_add(1);
+	if (n < 40 || ms >= 10) log("%s %s%s%s: %llu ms (call %d)", what, a.c_str(), b.empty() ? "" : " -> ", b.c_str(), (unsigned long long)ms, n + 1);
+}
+IMPORT(KERNEL32, DeleteFileW)
+{
+	uint64_t t0 = msNow();
+	std::string hp = hostPath(narrow(wstr(arg(c, 0))));
+	invalidateDirCache(hp);
+	bool ok = unlink(hp.c_str()) == 0;
+	noteFileOp("DeleteFile", hp, "", t0);
+	ret(c, ok);
+}
 IMPORT(KERNEL32, DeleteFileA) { std::string hp = hostPath(ptr<const char>(arg(c, 0))); invalidateDirCache(hp); ret(c, unlink(hp.c_str()) == 0); }
 IMPORT(KERNEL32, MoveFileExW)
 {
@@ -326,7 +345,10 @@ IMPORT(KERNEL32, MoveFileExW)
 }
 IMPORT(KERNEL32, CopyFileW)
 {
+	uint64_t t0 = msNow();
+	struct Note { const char* w; std::string a, b; uint64_t t; ~Note() { noteFileOp(w, a, b, t); } };
 	std::string a = hostPath(narrow(wstr(arg(c, 0)))), b = hostPath(narrow(wstr(arg(c, 1))));
+	Note note{"CopyFile", a, b, t0};
 	FILE* in = fopen(a.c_str(), "rb");
 	if (!in) { setLastError(2); ret(c, 0); return; }
 	if (arg(c, 2)) { struct stat st; if (stat(b.c_str(), &st) == 0) { fclose(in); setLastError(80); ret(c, 0); return; } }

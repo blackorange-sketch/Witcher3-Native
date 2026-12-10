@@ -357,6 +357,7 @@ void placeThread()
 // the threads a frame waits for (the game's main thread, the one that presents): ahead of the rest
 void raisePriority(const char* what)
 {
+	focusTids[what[0] == 'm' ? 0 : 1].store((int)syscall(SYS_gettid));
 	int r = setpriority(PRIO_PROCESS, 0, -10);
 	log("priority of the %s thread: %s", what, r == 0 ? "raised (-10)" : "unchanged");
 }
