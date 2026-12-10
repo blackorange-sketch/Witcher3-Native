@@ -234,7 +234,7 @@ public class LauncherActivity extends Activity {
         toggleRow(pg, "USE TURNIP", "Off: the system Vulkan driver", "turnip", true);
         toggleRow(pg, "SCREEN SCALER", "The display stretches the game's picture to the screen, not the GPU (faster)", "scaler", true);
         toggleRow(pg, "RELAXED BARRIERS", "Fewer waits between draws on the GPU (faster; rare glitches)", "relaxed", true);
-        toggleRow(pg, "FPS COUNTER", "The frame rate and frame time at the top of the screen (and the DXVK HUD)", "hud", false);
+        toggleRow(pg, "FPS COUNTER", "The frame rate and frame time at the top of the screen", "hud", false);
 
         // CONTROLS
         pg = tabPages[2];
