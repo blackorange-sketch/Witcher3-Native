@@ -129,8 +129,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-${{ inputs.fast_memory && 'fast-' || '' }}${{ github.sha }}
-          restore-keys: ccache-${{ inputs.fast_memory && 'fast-' || '' }}
+          key: ${{ inputs.fast_memory && 'fastcache-' || 'ccache-' }}${{ github.sha }}
+          restore-keys: ${{ inputs.fast_memory && 'fastcache-' || 'ccache-' }}
       - name: Build APK
         working-directory: android
         env:
