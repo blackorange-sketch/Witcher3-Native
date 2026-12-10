@@ -29,10 +29,24 @@ index efb0e410..a685a506 100644
      if (latencyFrameId)
        setLatencyMarker(latencyFrameId, VK_LATENCY_MARKER_PRESENT_END_NV);
 diff --git a/src/vulkan/vulkan_loader.cpp b/src/vulkan/vulkan_loader.cpp
-index a9d8ffb9..d65af0de 100644
+index a9d8ffb9..e1f3ed7b 100644
 --- a/src/vulkan/vulkan_loader.cpp
 +++ b/src/vulkan/vulkan_loader.cpp
-@@ -10,6 +10,17 @@
+@@ -7,9 +7,31 @@
+ #include "../util/util_string.h"
+ #include "../util/util_win32_compat.h"
+ 
++#ifdef __ANDROID__
++#include <atomic>
++#include <condition_variable>
++#include <cstdio>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++#include <sys/resource.h>
++#endif
++
  namespace dxvk::vk {
  
    static std::pair<HMODULE, PFN_vkGetInstanceProcAddr> loadVulkanLibrary() {
@@ -50,6 +64,159 @@ index a9d8ffb9..d65af0de 100644
      static const std::array dllNames = {
  #ifdef _WIN32
        "winevulkan.dll",
+@@ -101,9 +123,151 @@ namespace dxvk::vk {
+   }
+   
+   
++#ifdef __ANDROID__
++  // A pipeline cache that survives restarts. Turnip's own disk cache is compiled out on Android, so every pipeline
++  // DXVK met before was compiled again each run (the frames waiting for it: 0.1-0.7 s). Every pipeline DXVK creates
++  // without a cache goes through this one; it is loaded from DXVK_PIPELINE_CACHE_FILE and written back every 30 s
++  // when it has grown (the app may be killed without a clean exit) and when the device goes away.
++  namespace {
++    struct PersistentCache {
++      VkDevice                         device = VK_NULL_HANDLE;
++      VkPipelineCache                  cache = VK_NULL_HANDLE;
++      PFN_vkCreateGraphicsPipelines    createGraphics = nullptr;
++      PFN_vkCreateComputePipelines     createCompute = nullptr;
++      PFN_vkGetPipelineCacheData       getData = nullptr;
++      PFN_vkDestroyPipelineCache       destroy = nullptr;
++      std::string                      path;
++      std::atomic<uint64_t>            created = { 0 };
++      uint64_t                         savedAt = 0;
++      std::mutex                       saveLock;
++      std::mutex                       stopLock;
++      std::condition_variable          stopCond;
++      bool                             stop = false;
++      std::thread                      saver;
++    };
++    PersistentCache g_pc;
++
++    constexpr uint32_t PcMagic = 0x43503357;   // "W3PC"
++
++    uint64_t pcHash(const uint8_t* d, size_t n) {
++      uint64_t h = 1469598103934665603ull;
++      for (size_t i = 0; i < n; i++) { h ^= d[i]; h *= 1099511628211ull; }
++      return h;
++    }
++
++    std::vector<uint8_t> pcLoad(const std::string& path) {
++      std::vector<uint8_t> data;
++      FILE* f = fopen(path.c_str(), "rb");
++      if (!f) return data;
++      struct { uint32_t magic, pad; uint64_t size, hash; } h = { };
++      if (fread(&h, sizeof(h), 1, f) == 1 && h.magic == PcMagic && h.size > 0 && h.size < (1ull << 31)) {
++        data.resize(h.size);
++        if (fread(data.data(), 1, h.size, f) != h.size || pcHash(data.data(), data.size()) != h.hash)
++          data.clear();
++      }
++      fclose(f);
++      return data;
++    }
++
++    void pcSave() {
++      std::lock_guard<std::mutex> lock(g_pc.saveLock);
++      uint64_t n = g_pc.created.load();
++      if (!g_pc.cache || n == g_pc.savedAt)
++        return;
++      size_t size = 0;
++      if (g_pc.getData(g_pc.device, g_pc.cache, &size, nullptr) != VK_SUCCESS || !size)
++        return;
++      std::vector<uint8_t> data(size);
++      if (g_pc.getData(g_pc.device, g_pc.cache, &size, data.data()) < VK_SUCCESS)
++        return;
++      data.resize(size);
++      struct { uint32_t magic, pad; uint64_t size, hash; } h = { PcMagic, 0, size, pcHash(data.data(), size) };
++      std::string tmp = g_pc.path + ".tmp";
++      FILE* f = fopen(tmp.c_str(), "wb");
++      if (!f) return;
++      bool ok = fwrite(&h, sizeof(h), 1, f) == 1 && fwrite(data.data(), 1, size, f) == size;
++      ok = (fclose(f) == 0) && ok;
++      if (ok && rename(tmp.c_str(), g_pc.path.c_str()) == 0) {
++        g_pc.savedAt = n;
++        Logger::info(str::format("Pipeline cache: saved ", size >> 10, " KB (", n, " pipelines created this run)"));
++      } else
++        remove(tmp.c_str());
++    }
++
++    VKAPI_ATTR VkResult VKAPI_CALL pcCreateGraphics(VkDevice d, VkPipelineCache c, uint32_t n,
++        const VkGraphicsPipelineCreateInfo* ci, const VkAllocationCallbacks* a, VkPipeline* p) {
++      if (c == VK_NULL_HANDLE && d == g_pc.device) { c = g_pc.cache; g_pc.created += n; }
++      return g_pc.createGraphics(d, c, n, ci, a, p);
++    }
++
++    VKAPI_ATTR VkResult VKAPI_CALL pcCreateCompute(VkDevice d, VkPipelineCache c, uint32_t n,
++        const VkComputePipelineCreateInfo* ci, const VkAllocationCallbacks* a, VkPipeline* p) {
++      if (c == VK_NULL_HANDLE && d == g_pc.device) { c = g_pc.cache; g_pc.created += n; }
++      return g_pc.createCompute(d, c, n, ci, a, p);
++    }
++  }
++#endif
++
+   DeviceFn::DeviceFn(const Rc<InstanceLoader>& library, bool owned, VkDevice device)
+-  : DeviceLoader(library, owned, device) { }
++  : DeviceLoader(library, owned, device) {
++#ifdef __ANDROID__
++    const char* file = getenv("DXVK_PIPELINE_CACHE_FILE");
++    if (!owned || !file || !*file || g_pc.device || !vkCreatePipelineCache || !vkGetPipelineCacheData)
++      return;
++    std::vector<uint8_t> data = pcLoad(file);
++    VkPipelineCacheCreateInfo info = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
++    info.initialDataSize = data.size();
++    info.pInitialData = data.empty() ? nullptr : data.data();
++    VkPipelineCache cache = VK_NULL_HANDLE;
++    VkResult vr = vkCreatePipelineCache(device, &info, nullptr, &cache);
++    if (vr != VK_SUCCESS && !data.empty()) {
++      info.initialDataSize = 0;
++      info.pInitialData = nullptr;
++      vr = vkCreatePipelineCache(device, &info, nullptr, &cache);
++    }
++    if (vr != VK_SUCCESS) {
++      Logger::warn("Pipeline cache: could not be created");
++      return;
++    }
++    size_t have = 0;
++    vkGetPipelineCacheData(device, cache, &have, nullptr);
++    Logger::info(str::format("Pipeline cache: ", file, ": ", data.size() >> 10, " KB on disk, ", have >> 10, " KB accepted by the driver"));
++    g_pc.device = device;
++    g_pc.cache = cache;
++    g_pc.path = file;
++    g_pc.createGraphics = vkCreateGraphicsPipelines;
++    g_pc.createCompute = vkCreateComputePipelines;
++    g_pc.getData = vkGetPipelineCacheData;
++    g_pc.destroy = vkDestroyPipelineCache;
++    g_pc.created = 0;
++    g_pc.savedAt = 0;
++    g_pc.stop = false;
++    vkCreateGraphicsPipelines = &pcCreateGraphics;
++    vkCreateComputePipelines = &pcCreateCompute;
++    g_pc.saver = std::thread([] {
++      setpriority(PRIO_PROCESS, 0, 10);
++      std::unique_lock<std::mutex> lock(g_pc.stopLock);
++      while (!g_pc.stopCond.wait_for(lock, std::chrono::seconds(30), [] { return g_pc.stop; })) {
++        lock.unlock();
++        pcSave();
++        lock.lock();
++      }
++    });
++#endif
++  }
++
+   DeviceFn::~DeviceFn() {
++#ifdef __ANDROID__
++    if (g_pc.device == m_device && g_pc.cache) {
++      { std::lock_guard<std::mutex> lock(g_pc.stopLock); g_pc.stop = true; }
++      g_pc.stopCond.notify_all();
++      if (g_pc.saver.joinable()) g_pc.saver.join();
++      pcSave();
++      g_pc.destroy(m_device, g_pc.cache, nullptr);
++      g_pc.cache = VK_NULL_HANDLE;
++      g_pc.device = VK_NULL_HANDLE;
++    }
++#endif
+     if (m_owned)
+       this->vkDestroyDevice(m_device, nullptr);
+   }
 diff --git a/src/wsi/sdl2/wsi_platform_sdl2.cpp b/src/wsi/sdl2/wsi_platform_sdl2.cpp
 index 203cb6d9..d8c02558 100644
 --- a/src/wsi/sdl2/wsi_platform_sdl2.cpp

@@ -150,26 +150,11 @@ extern "C" int SDL_main(int argc, char** argv)
 		}
 		if (!tu.empty()) setenv("TU_DEBUG", tu.c_str(), 1);
 		rt::log("Turnip: TU_DEBUG=%s", tu.empty() ? "(none)" : tu.c_str());
-		// the Mesa shader cache (set by the Java side): how much it already holds
-		if (const char* mc = getenv("MESA_SHADER_CACHE_DIR"))
+		// the pipeline cache kept between sessions (path set by the Java side): how much it already holds
+		if (const char* pc = getenv("DXVK_PIPELINE_CACHE_FILE"))
 		{
-			uint64_t files = 0, bytes = 0;
-			std::function<void(const std::string&)> walk = [&](const std::string& d) {
-				if (DIR* dd = opendir(d.c_str()))
-				{
-					while (dirent* e = readdir(dd))
-					{
-						if (e->d_name[0] == '.') continue;
-						std::string p = d + "/" + e->d_name;
-						struct stat st;
-						if (stat(p.c_str(), &st) != 0) continue;
-						if (S_ISDIR(st.st_mode)) walk(p); else { files++; bytes += (uint64_t)st.st_size; }
-					}
-					closedir(dd);
-				}
-			};
-			walk(mc);
-			rt::log("Mesa shader cache %s: %llu files, %.1f MB", mc, (unsigned long long)files, bytes / 1048576.0);
+			struct stat st;
+			rt::log("pipeline cache %s: %.1f MB", pc, stat(pc, &st) == 0 ? st.st_size / 1048576.0 : 0.0);
 		}
 	}
 	rt::log("frame limit: %d", rt::config.fpsLimit);

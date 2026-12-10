@@ -16,14 +16,11 @@ public class GameActivity extends SDLActivity {
             } catch (Exception ignored) {}
             if (prev != null) prev.uncaughtException(t, e);
         });
-        // Turnip's own shader cache (Mesa disk cache): without a directory it is off on Android (no HOME), and every
-        // shader a frame meets for the first time is compiled again in each session (the long hitches). The app's
-        // internal cache is fast storage.
+        // The compiled pipelines kept between sessions (Turnip's own disk cache is compiled out on Android, so without
+        // this every shader a frame meets first was compiled again each session: the long hitches). DXVK loads the
+        // file at start and writes it back as it grows. In the app's files, not its cache: Android may empty that.
         try {
-            java.io.File mc = new java.io.File(getCacheDir(), "mesa_shader_cache");
-            mc.mkdirs();
-            android.system.Os.setenv("MESA_SHADER_CACHE_DIR", mc.getAbsolutePath(), true);
-            android.system.Os.setenv("MESA_SHADER_CACHE_MAX_SIZE", "2G", true);
+            android.system.Os.setenv("DXVK_PIPELINE_CACHE_FILE", new java.io.File(getFilesDir(), "pipeline.cache").getAbsolutePath(), true);
         } catch (Exception ignored) {}
         super.onCreate(b);
         // the whole screen: no system bars, drawn under the camera cutout
