@@ -20,10 +20,11 @@
 
 namespace
 {
-struct Sample { uint64_t pc; int tid; bool wait; };
+struct Sample { uint64_t pc; int tid; bool wait; const char* imp; uint64_t caller, host; };
 constexpr size_t RING = 1 << 16;
 Sample ring[RING];
 std::atomic<size_t> head{0};
+std::atomic<long> gpuBusySum{0}, gpuN{0}, gpuMhzSum{0}, gpuMhzN{0};
 
 void onProf(int, siginfo_t*, void* uc)
 {
@@ -42,8 +43,18 @@ void onProf(int, siginfo_t*, void* uc)
 #elif defined(__x86_64__)
 	if (pc >= 2) wait = *(const uint16_t*)(uintptr_t)(pc - 2) == 0x050f || *(const uint16_t*)(uintptr_t)pc == 0x050f;   // syscall
 #endif
+	int tid = (int)syscall(SYS_gettid);
+	// a game thread: what it was in (the import or D3D method running, and the guest code that called it)
+	const char* imp = nullptr;
+	uint64_t caller = 0, host = 0;
+	if (rt::ThreadCtx* t = rt::threadByHostTid(tid))
+	{
+		host = t->inHost;
+		if (host) caller = t->hostCaller;
+		else { imp = t->lastImport; caller = t->lastCaller; }
+	}
 	size_t i = head.fetch_add(1, std::memory_order_relaxed);
-	ring[i % RING] = {pc, (int)syscall(SYS_gettid), wait};
+	ring[i % RING] = {pc, tid, wait, imp, caller, host};
 }
 
 std::string name(uint64_t pc)
@@ -101,6 +112,19 @@ void startProfiler()
 			if (tid != (int)syscall(SYS_gettid)) syscall(SYS_tgkill, getpid(), tid, SIGPROF);
 		}
 	}).detach();
+	// the GPU's load (Adreno: kgsl sysfs, when the app may read it), sampled every 0.25 s: is the frame rate the GPU's?
+	std::thread([] {
+		for (;;)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(250));
+			int busy = -1;
+			long mhz = -1;
+			if (FILE* f = fopen("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", "r")) { if (fscanf(f, "%d", &busy) != 1) busy = -1; fclose(f); }
+			if (FILE* f = fopen("/sys/class/kgsl/kgsl-3d0/gpuclk", "r")) { long hz; if (fscanf(f, "%ld", &hz) == 1) mhz = hz / 1000000; fclose(f); }
+			if (busy >= 0) { gpuBusySum += busy; gpuN++; }
+			if (mhz > 0) { gpuMhzSum += mhz; gpuMhzN++; }
+		}
+	}).detach();
 	// the report
 	std::thread([] {
 		size_t done = 0;
@@ -120,6 +144,9 @@ void startProfiler()
 			std::map<std::string, unsigned> overall;
 			std::map<int, std::map<std::string, unsigned>> perThread;
 			std::map<int, unsigned> threadTotal;
+			std::map<int, std::map<std::string, unsigned>> waitsOf, d3dOf;   // per game thread: where it waits; D3D methods at work
+			std::map<uint64_t, std::string> hostNames;
+			auto hostName = [&](uint64_t a) { auto it = hostNames.find(a); if (it == hostNames.end()) it = hostNames.emplace(a, hostMethodName(a)).first; return it->second; };
 			for (size_t i = done; i < end; i++)
 			{
 				const Sample& s = ring[i % RING];
@@ -131,6 +158,14 @@ void startProfiler()
 					if (it == names.end()) it = names.emplace(s.pc, name(s.pc)).first;
 					nm = it->second;
 				}
+				if (s.host || s.imp)
+				{
+					char b[160];
+					if (s.host) snprintf(b, sizeof b, "%s@%llx", hostName(s.host).c_str(), (unsigned long long)s.caller);
+					else snprintf(b, sizeof b, "%s@%llx", s.imp, (unsigned long long)s.caller);
+					if (s.wait) waitsOf[s.tid][b]++;
+					else if (s.host) d3dOf[s.tid][hostName(s.host)]++;
+				}
 				overall[nm]++;
 				perThread[s.tid][nm]++;
 				threadTotal[s.tid]++;
@@ -141,7 +176,12 @@ void startProfiler()
 				return f == "syscall" || f == "nanosleep" || f == "clock_nanosleep" || f == "epoll_pwait" || f == "__epoll_pwait" || f == "poll" ||
 					f == "ppoll" || f == "read" || f == "__futex_wait" || f == "sched_yield" || f == "pthread_cond_wait" || f == "pthread_cond_timedwait";
 			};
-			log("profile: %.1f fps, %zu samples", (frames1 - frames0) / secs, n);
+			{
+				long gb = gpuBusySum.exchange(0), gn = gpuN.exchange(0), gm = gpuMhzSum.exchange(0), gmn = gpuMhzN.exchange(0);
+				char g[80] = "GPU load unknown";
+				if (gn) snprintf(g, sizeof g, "GPU busy %ld%% at %ld MHz", gb / gn, gmn ? gm / gmn : 0);
+				log("profile: %.1f fps, %zu samples, %s", (frames1 - frames0) / secs, n, g);
+			}
 			auto top = [&](const std::map<std::string, unsigned>& m, size_t k) {
 				std::vector<std::pair<unsigned, std::string>> v;
 				for (auto& e : m) if (!idle(e.first)) v.push_back({e.second, e.first});
@@ -173,6 +213,17 @@ void startProfiler()
 				for (auto& e : perThread[tid]) if (!idle(e.first)) busy += e.second;
 				for (auto& e : top(perThread[tid], 6)) { char b[128]; snprintf(b, sizeof b, " %s %.0f%%;", e.second.c_str(), 100.0 * e.first / std::max(busy, 1u)); line += b; }
 				log("profile: %s/%d (game thread %u): busy %.0f%% —%s", comm, tid, guestTid.count(tid) ? guestTid[tid] : 0, 100 * o.first, line.c_str());
+				// where its waiting time goes, and its time inside D3D methods (shares of all its samples)
+				auto list = [&](std::map<std::string, unsigned>& m, size_t k) {
+					std::vector<std::pair<unsigned, std::string>> v;
+					for (auto& e : m) v.push_back({e.second, e.first});
+					std::sort(v.rbegin(), v.rend());
+					std::string r;
+					for (size_t j = 0; j < v.size() && j < k; j++) { char b[200]; snprintf(b, sizeof b, " %s %.0f%%;", v[j].second.c_str(), 100.0 * v[j].first / threadTotal[tid]); r += b; }
+					return r;
+				};
+				if (waitsOf.count(tid)) log("profile:     waits:%s", list(waitsOf[tid], 5).c_str());
+				if (d3dOf.count(tid)) log("profile:     in d3d:%s", list(d3dOf[tid], 6).c_str());
 			}
 			frames0 = frames1;
 			t0 = t1;

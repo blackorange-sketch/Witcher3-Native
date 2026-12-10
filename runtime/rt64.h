@@ -109,10 +109,14 @@ struct ThreadCtx
 	unsigned recentPos = 0;                // guest return address of that import call            // for the watchdog: what the thread last called, and how often
 	std::atomic<uint64_t> importCalls{0};
 	int traceLeft = 0;
-	int hostTid = 0;                       // the Linux thread id (the profiler signals it)                     // log this many next import calls of the thread (set when a file of interest opens)
+	int hostTid = 0;
+	uint64_t inHost = 0, hostCaller = 0;   // the D3D (COM) method running now and its guest caller (for the profiler)                       // the Linux thread id (the profiler signals it)                     // log this many next import calls of the thread (set when a file of interest opens)
 };
 ThreadCtx& thisThread();
-std::vector<std::pair<int, unsigned>> threadIds();   // (Linux tid, guest tid) of the game threads
+std::vector<std::pair<int, unsigned>> threadIds();
+ThreadCtx* threadByHostTid(int tid);                     // lock-free (the profiler's signal handler)
+void nameVtable(uint64_t obj, const char* prefix, const char* const* names, size_t n);   // D3D method names for the profiler
+std::string hostMethodName(uint64_t addr);   // (Linux tid, guest tid) of the game threads
 void registerThread(ThreadCtx* t);                       // shown by the watchdog
 void unregisterThread(ThreadCtx* t);
 void startWatchdog();

@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 // Logging, strings, paths, handles, threads and TEBs.
 #include <dirent.h>
 #include <sys/syscall.h>
@@ -286,7 +287,37 @@ ThreadCtx& thisThread() { return tctx; }
 static std::mutex thrMu;
 static std::vector<ThreadCtx*> threads;
 std::string (*watchExtra)() = nullptr;
-void registerThread(ThreadCtx* t) { t->hostTid = (int)syscall(SYS_gettid); std::lock_guard<std::mutex> l(thrMu); threads.push_back(t); }
+static std::mutex vtMu;
+static std::map<uint64_t, std::string> methodNames;   // host method address -> "ctx.Map"
+void nameVtable(uint64_t obj, const char* prefix, const char* const* names, size_t n)
+{
+	uint64_t vt = guest::load<uint64_t>(obj);
+	std::lock_guard<std::mutex> l(vtMu);
+	for (size_t i = 0; i < n; i++) methodNames.emplace(guest::load<uint64_t>(vt + 8 * i), std::string(prefix) + names[i]);
+}
+std::string hostMethodName(uint64_t addr)
+{
+	{
+		std::lock_guard<std::mutex> l(vtMu);
+		auto it = methodNames.find(addr);
+		if (it != methodNames.end()) return it->second;
+	}
+	Dl_info info{};
+	char b[64];
+	if (dladdr((void*)(uintptr_t)addr, &info) && info.dli_fname)
+		snprintf(b, sizeof b, "%s+%llx", strrchr(info.dli_fname, '/') ? strrchr(info.dli_fname, '/') + 1 : info.dli_fname, (unsigned long long)(addr - (uint64_t)(uintptr_t)info.dli_fbase));
+	else snprintf(b, sizeof b, "host %llx", (unsigned long long)addr);
+	return b;
+}
+static std::atomic<ThreadCtx*> byTid[1 << 15];
+ThreadCtx* threadByHostTid(int tid) { ThreadCtx* t = byTid[tid & 0x7fff].load(std::memory_order_relaxed); return t && t->hostTid == tid ? t : nullptr; }
+void registerThread(ThreadCtx* t)
+{
+	t->hostTid = (int)syscall(SYS_gettid);
+	byTid[t->hostTid & 0x7fff].store(t, std::memory_order_relaxed);
+	std::lock_guard<std::mutex> l(thrMu);
+	threads.push_back(t);
+}
 std::vector<std::pair<int, unsigned>> threadIds()
 {
 	std::lock_guard<std::mutex> l(thrMu);
@@ -294,7 +325,7 @@ std::vector<std::pair<int, unsigned>> threadIds()
 	for (ThreadCtx* t : threads) v.push_back({t->hostTid, t->tid});
 	return v;
 }
-void unregisterThread(ThreadCtx* t) { std::lock_guard<std::mutex> l(thrMu); threads.erase(std::remove(threads.begin(), threads.end(), t), threads.end()); }
+void unregisterThread(ThreadCtx* t) { ThreadCtx* e = t; byTid[t->hostTid & 0x7fff].compare_exchange_strong(e, nullptr); std::lock_guard<std::mutex> l(thrMu); threads.erase(std::remove(threads.begin(), threads.end(), t), threads.end()); }
 void startWatchdog()
 {
 	std::thread([] {

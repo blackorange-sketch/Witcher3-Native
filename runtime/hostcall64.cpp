@@ -79,6 +79,9 @@ bool tryCall(CPU* c, uint64_t addr)
 			(unsigned long long)(addr - (uint64_t)(uintptr_t)info.dli_fbase), (unsigned long long)rt::arg(c, 0), (unsigned long long)rt::arg(c, 1),
 			(unsigned long long)rt::arg(c, 2), (unsigned long long)rt::arg(c, 3), (unsigned long long)guest::load<uint64_t>(c->r[RSP]));
 	}
+	rt::ThreadCtx& tc = rt::thisThread();
+	tc.hostCaller = guest::load<uint64_t>(c->r[RSP]);
+	tc.inHost = addr;
 	if (h) h(c, addr);
 	else
 	{
@@ -87,6 +90,7 @@ bool tryCall(CPU* c, uint64_t addr)
 		using F = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 		c->r[RAX] = ((F)(uintptr_t)addr)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11]);
 	}
+	tc.inHost = 0;
 	if (trace) rt::log("[host]   -> %llx", (unsigned long long)c->r[RAX]);
 	c->r[RSP] += 8;   // the guest's call pushed a return address
 	return true;
