@@ -565,7 +565,7 @@ public class LauncherActivity extends Activity {
     TextView gpuModeValue;
     void setGpuMode(int i) { prefs.edit().putInt("gpumode", i).apply(); gpuModeValue.setText(GPU_MODES[Math.max(0, Math.min(2, i))]); }
 
-    static final String[] QUALITY = { "AS IN GAME", "MINIMUM", "LOW", "MEDIUM" };
+    static final String[] QUALITY = { "AS IN GAME", "MINIMUM", "LOW", "MEDIUM", "MOBILE (LOWEST)" };
     TextView qualityValue;
     void showQuality() { qualityValue.setText(QUALITY[Math.max(0, Math.min(QUALITY.length - 1, prefs.getInt("quality", 0)))]); }
     void setQuality(int i) { prefs.edit().putInt("quality", i).apply(); showQuality(); }

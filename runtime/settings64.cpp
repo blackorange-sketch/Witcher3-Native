@@ -269,6 +269,37 @@ static const KV qMedium[] = {
 	{nullptr, nullptr, nullptr}
 };
 
+// "Mobile": the minimum preset and below what the game's menu offers (bin/config/base/rendering.ini keys the menu does
+// not show): two shadow cascades of 512, smaller cube/spot shadows, shorter mesh and foliage distances, lower LODs
+// in gameplay, fewer decals, no temporal antialiasing. Only the picture changes: pop-in and blockier shadows.
+static const KV qMobileExtra[] = {
+	{"Rendering", "CascadeShadowmapSize", "512"},
+	{"Rendering", "MaxCascadeCount", "2"},
+	{"Rendering", "MaxTerrainShadowAtlasCount", "1"},
+	{"Rendering", "MaxCubeShadowSize", "128"},
+	{"Rendering", "MaxSpotShadowSize", "128"},
+	{"Rendering", "CascadeShadowFadeTreshold", "2.0"},
+	{"Rendering", "MeshRenderingDistanceScale", "0.7"},
+	{"Rendering", "MeshLODDistanceScale", "0.6"},
+	{"Rendering", "EnableTemporalAA", "false"},
+	{"Rendering", "DynamicDecalsLimit", "20"},
+	{"Rendering", "DynamicDecalsChunkLimit", "10"},
+	{"Rendering", "DecalsChance", "0.5"},
+	{"Rendering", "TerrainScreenSpaceErrorThreshold", "6.0"},
+	{"Rendering", "TerrainScreenSpaceErrorThresholdFar", "12.0"},
+	{"Rendering", "GrassDensity", "800.0"},
+	{"Rendering", "GlobalOceanTesselationFactor", "4"},
+	{"Rendering/SpeedTree", "FoliageDistanceScale", "0.6"},
+	{"Rendering/SpeedTree", "GrassDistanceScale", "0.4"},
+	{"Rendering/SpeedTree", "FoliageShadowDistanceScale", "4.0"},
+	{"LevelOfDetail", "MeshLodGameplayDownscale", "1"},
+	{"LevelOfDetail", "CharacterLodGameplayDownscale", "1"},
+	{"LevelOfDetail", "DecalsHideDistance", "10"},
+	{"Budget", "DecalBudget", "40"},
+	{"PostProcess", "AllowSoftLight", "false"},
+	{nullptr, nullptr, nullptr}
+};
+
 void prepareUserSettings()
 {
 	std::string docs = hostPath("C:\\Users\\Geralt\\Documents\\The Witcher 3");
@@ -313,11 +344,13 @@ void prepareUserSettings()
 	}
 	if (ini.get("Viewport", "FullScreenMode").empty()) ini.set("Viewport", "FullScreenMode", "2");
 	if (const char* e = getenv("W3_QUALITY")) config.quality = atoi(e);
-	if (config.quality >= 1 && config.quality <= 3)
+	if (config.quality >= 1 && config.quality <= 4)
 	{
-		const KV* q = config.quality == 1 ? qMinimum : config.quality == 2 ? qLow : qMedium;
+		const KV* q = config.quality == 1 || config.quality == 4 ? qMinimum : config.quality == 2 ? qLow : qMedium;
 		for (; q->sec; q++) ini.set(q->sec, q->key, q->value);
-		log("user.settings: graphics preset %s", config.quality == 1 ? "minimum" : config.quality == 2 ? "low" : "medium");
+		if (config.quality == 4) for (q = qMobileExtra; q->sec; q++) ini.set(q->sec, q->key, q->value);
+		static const char* names[] = {"", "minimum", "low", "medium", "mobile"};
+		log("user.settings: graphics preset %s", names[config.quality]);
 	}
 	ini.save(path);
 
