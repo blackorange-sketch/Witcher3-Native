@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <algorithm>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -15,13 +16,17 @@ using namespace rt;
 
 namespace
 {
-// one lock and condition variable for all waits: simple and correct for WaitForMultipleObjects
+// One lock for the state of all waitable objects (simple and correct for WaitForMultipleObjects), but every waiting
+// thread sleeps on its own condition variable, listed in the objects it waits for: a signal wakes only the threads
+// waiting for that object. (One shared condition variable woke all ~25 waiting threads on every SetEvent and
+// ReleaseSemaphore: the job system's wake-ups were slow and the render thread spun waiting for its jobs.)
 std::mutex waitMu;
-std::condition_variable waitCv;
+std::condition_variable waitCv;   // CREATE_SUSPENDED threads only
 
 struct Waitable : Object
 {
 	using Object::Object;
+	std::vector<std::condition_variable*> waiters;   // under waitMu
 	virtual bool ready(uint32_t tid) const = 0;
 	virtual void acquire(uint32_t tid) = 0;   // after a successful wait
 };
@@ -85,24 +90,39 @@ uint32_t waitFor(const uint64_t* hs, uint32_t n, bool all, uint32_t ms)
 		if (!ws[i]) { setLastError(6); return 0xffffffffu; }
 	}
 	uint32_t tid = thisThread().tid;
+	static thread_local std::condition_variable cv;
 	std::unique_lock<std::mutex> l(waitMu);
 	auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+	bool listed = false;
+	auto unlist = [&] {
+		if (!listed) return;
+		for (auto* w : ws) if (w) { auto& v = w->waiters; v.erase(std::remove(v.begin(), v.end(), &cv), v.end()); }
+		listed = false;
+	};
 	for (;;)
 	{
 		if (all)
 		{
 			bool ok = true;
 			for (auto* w : ws) if (!w || !w->ready(tid)) ok = false;
-			if (ok) { for (auto* w : ws) w->acquire(tid); return 0; }
+			if (ok) { unlist(); for (auto* w : ws) w->acquire(tid); return 0; }
 		}
 		else
-			for (uint32_t i = 0; i < n; i++) if (ws[i] && ws[i]->ready(tid)) { ws[i]->acquire(tid); return i; }
+			for (uint32_t i = 0; i < n; i++) if (ws[i] && ws[i]->ready(tid)) { unlist(); ws[i]->acquire(tid); return i; }
 		if (ms == 0) return 0x102;
-		if (ms == 0xffffffffu) waitCv.wait(l);
-		else if (waitCv.wait_until(l, deadline) == std::cv_status::timeout) return 0x102;
+		if (!listed) { for (auto* w : ws) if (w) w->waiters.push_back(&cv); listed = true; }
+		if (ms == 0xffffffffu) cv.wait(l);
+		else if (cv.wait_until(l, deadline) == std::cv_status::timeout)
+		{
+			// one last look (a signal may have come with the timeout)
+			for (uint32_t i = 0; !all && i < n; i++) if (ws[i] && ws[i]->ready(tid)) { unlist(); ws[i]->acquire(tid); return i; }
+			unlist();
+			return 0x102;
+		}
 	}
 }
-void signalAll() { waitCv.notify_all(); }
+// wake the threads waiting for w (waitMu held)
+void wake(Waitable* w) { for (auto* cv : w->waiters) cv->notify_one(); }
 
 uint64_t createEvent(bool manual, bool initial) { return newHandle(new Event(manual, initial)); }
 }
@@ -111,8 +131,7 @@ bool rt::setEventHandle(uint64_t h)
 {
 	auto* e = dynamic_cast<Event*>(waitable(h));
 	if (!e) return false;
-	{ std::lock_guard<std::mutex> l(waitMu); e->signaled = true; }
-	signalAll();
+	{ std::lock_guard<std::mutex> l(waitMu); e->signaled = true; wake(e); }
 	return true;
 }
 
@@ -122,8 +141,7 @@ IMPORT(KERNEL32, SetEvent)
 {
 	auto* e = dynamic_cast<Event*>(waitable(arg(c, 0)));
 	if (!e) { ret(c, 0); return; }
-	{ std::lock_guard<std::mutex> l(waitMu); e->signaled = true; }
-	signalAll();
+	{ std::lock_guard<std::mutex> l(waitMu); e->signaled = true; wake(e); }
 	ret(c, 1);
 }
 IMPORT(KERNEL32, ResetEvent)
@@ -150,8 +168,8 @@ IMPORT(KERNEL32, ReleaseMutex)
 		std::lock_guard<std::mutex> l(waitMu);
 		if (m->owner != thisThread().tid) { setLastError(288); ret(c, 0); return; }
 		if (--m->count == 0) m->owner = 0;
+		wake(m);
 	}
-	signalAll();
 	ret(c, 1);
 }
 IMPORT(KERNEL32, CreateSemaphoreW) { ret(c, newHandle(new Semaphore((int32_t)arg(c, 1), (int32_t)arg(c, 2)))); }
@@ -164,8 +182,8 @@ IMPORT(KERNEL32, ReleaseSemaphore)
 		std::lock_guard<std::mutex> l(waitMu);
 		if (arg(c, 2)) guest::store<int32_t>(arg(c, 2), s->count);
 		s->count = std::min(s->max, s->count + (int32_t)arg(c, 1));
+		wake(s);
 	}
-	signalAll();
 	ret(c, 1);
 }
 IMPORT(KERNEL32, WaitForSingleObject) { uint64_t h = arg(c, 0); ret(c, waitFor(&h, 1, false, (uint32_t)arg(c, 1))); }
@@ -197,8 +215,8 @@ static void threadMain(Thread* t, size_t stackSize)
 		std::lock_guard<std::mutex> l(waitMu);
 		t->exitCode = (uint32_t)code;
 		t->done = true;
+		wake(t);
 	}
-	signalAll();
 }
 struct ThreadExit { uint32_t code; };
 static void threadEntry(Thread* t, size_t stackSize)
@@ -210,8 +228,7 @@ static void threadEntry(Thread* t, size_t stackSize)
 	try { threadMain(t, stackSize); }
 	catch (ThreadExit& e)
 	{
-		{ std::lock_guard<std::mutex> l(waitMu); t->exitCode = e.code; t->done = true; }
-		signalAll();
+		{ std::lock_guard<std::mutex> l(waitMu); t->exitCode = e.code; t->done = true; wake(t); }
 	}
 	unregisterThread(&thisThread());
 }
@@ -255,7 +272,7 @@ IMPORT(KERNEL32, ResumeThread)
 	if (!t) { ret(c, ~0u); return; }
 	uint32_t prev;
 	{ std::lock_guard<std::mutex> l(waitMu); prev = t->suspend; if (t->suspend) t->suspend--; }
-	signalAll();
+	waitCv.notify_all();
 	ret(c, prev);
 }
 IMPORT(KERNEL32, SuspendThread) { ret(c, 0); }
