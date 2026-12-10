@@ -226,7 +226,7 @@ public class LauncherActivity extends Activity {
         drvRow.addView(driverValue);
         toggleRow(pg, "USE TURNIP", "Off: the system Vulkan driver", "turnip", true);
         toggleRow(pg, "RELAXED BARRIERS", "Fewer waits between draws on the GPU (faster; rare glitches)", "relaxed", true);
-        toggleRow(pg, "DXVK HUD", "Frame rate, frame times, GPU load, draw calls and memory over the picture", "hud", false);
+        toggleRow(pg, "FPS COUNTER", "The frame rate and frame time at the top of the screen (and the DXVK HUD)", "hud", false);
 
         // CONTROLS
         pg = tabPages[2];

@@ -6,6 +6,7 @@
 // or results; those have handlers of their own, registered by address when their objects appear.
 #include <dlfcn.h>
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <shared_mutex>
@@ -19,6 +20,7 @@ namespace
 {
 std::shared_mutex mu;
 std::map<uint64_t, Handler> specials;
+std::atomic<uint32_t> generation{1};   // bumped by addSpecial: the per-thread caches start over
 std::map<uint64_t, bool> known;   // address -> inside an allowed host library
 
 bool allowed(uint64_t addr)
@@ -42,17 +44,32 @@ void addSpecial(uint64_t addr, Handler h)
 {
 	std::unique_lock<std::shared_mutex> l(mu);
 	specials[addr] = h;
+	generation.fetch_add(1, std::memory_order_release);
 }
+
+// per thread, a direct-mapped cache of what each host address is: thousands of D3D11 calls a frame came through
+// two map lookups under a shared lock each (the lock's cache line bounced between the threads)
+struct Known { uint64_t addr; Handler h; uint32_t gen; bool ok; };
+static thread_local Known cache[512];
 
 bool tryCall(CPU* c, uint64_t addr)
 {
-	if (!allowed(addr)) return false;
-	Handler h = nullptr;
+	Known& k = cache[(addr >> 3) & 511];
+	uint32_t gen = generation.load(std::memory_order_acquire);
+	if (k.addr != addr || k.gen != gen)
 	{
-		std::shared_lock<std::shared_mutex> l(mu);
-		auto it = specials.find(addr);
-		if (it != specials.end()) h = it->second;
+		bool ok = allowed(addr);
+		Handler hh = nullptr;
+		if (ok)
+		{
+			std::shared_lock<std::shared_mutex> l(mu);
+			auto it = specials.find(addr);
+			if (it != specials.end()) hh = it->second;
+		}
+		k = {addr, hh, gen, ok};
 	}
+	if (!k.ok) return false;
+	Handler h = k.h;
 	static const bool trace = getenv("W3_TRACE_HOST") != nullptr;
 	if (trace)
 	{

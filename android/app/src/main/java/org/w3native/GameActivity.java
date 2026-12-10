@@ -23,6 +23,32 @@ public class GameActivity extends SDLActivity {
         hideBars();
         if (getIntent().getBooleanExtra("pad", true))
             addContentView(new GamepadView(this), new android.view.ViewGroup.LayoutParams(-1, -1));
+        // the frame rate, top centre (with the launcher's HUD option): frames counted at the game's Present
+        if (getIntent().getBooleanExtra("hud", false)) {
+            final android.widget.TextView fps = new android.widget.TextView(this);
+            fps.setTextColor(0xffffe08a);
+            fps.setTextSize(14);
+            fps.setTypeface(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD));
+            fps.setShadowLayer(4, 0, 1, 0xff000000);
+            fps.setPadding(0, 8, 0, 0);
+            android.widget.FrameLayout.LayoutParams flp = new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
+            addContentView(fps, flp);
+            final android.os.Handler fh = new android.os.Handler(android.os.Looper.getMainLooper());
+            fh.post(new Runnable() {
+                long lastFrames = -1, lastTime;
+                @Override public void run() {
+                    long f = 0;
+                    try { f = nativeFrames(); } catch (Throwable ignored) {}
+                    long t = System.nanoTime();
+                    if (lastFrames >= 0 && t > lastTime) {
+                        double v = (f - lastFrames) * 1e9 / (t - lastTime);
+                        fps.setText(String.format(java.util.Locale.ROOT, "%.0f FPS  %.1f ms", v, v > 0 ? 1000 / v : 0));
+                    }
+                    lastFrames = f; lastTime = t;
+                    fh.postDelayed(this, 1000);
+                }
+            });
+        }
         // the loading screen covers the black surface until the game draws its first frames
         final LoadingView loading = new LoadingView(this);
         addContentView(loading, new android.view.ViewGroup.LayoutParams(-1, -1));
