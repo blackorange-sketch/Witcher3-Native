@@ -49,6 +49,8 @@ IMPORT(SHELL32, SHGetFolderPathW)
 IMPORT(SHELL32, SHCreateDirectoryExW)
 {
 	std::string hp = hostPath(narrow(wstr(arg(c, 1))));
+	struct stat st;
+	if (stat(hp.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) { ret(c, 0); return; }   // already there: one stat
 	for (size_t i = 1; i <= hp.size(); i++) if (i == hp.size() || hp[i] == '/') mkdir(hp.substr(0, i).c_str(), 0755);
 	ret(c, 0);
 }

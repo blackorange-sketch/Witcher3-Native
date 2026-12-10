@@ -120,6 +120,7 @@ extern "C" int SDL_main(int argc, char** argv)
 		rt::log("one CPU core: %s", r == 0 ? "on" : "failed");
 	}
 	mkdir(rt::config.dataRoot.c_str(), 0755);
+	if (const char* fd = getenv("W3_FAST_DIR")) rt::config.fastRoot = fd;   // the app's internal storage
 	rt::logFile = fopen((rt::config.dataRoot + "/w3.log").c_str(), "w");
 	// DXVK: its log and caches next to ours
 	setenv("DXVK_LOG_PATH", rt::config.dataRoot.c_str(), 1);

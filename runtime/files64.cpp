@@ -81,6 +81,8 @@ uint32_t attrsOf(const struct stat& st) { return S_ISDIR(st.st_mode) ? 0x10 : 0x
 
 void mkdirs(const std::string& p)
 {
+	struct stat st;
+	if (stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return;   // one stat instead of a mkdir per component
 	for (size_t i = 1; i <= p.size(); i++)
 		if (i == p.size() || p[i] == '/') mkdir(p.substr(0, i).c_str(), 0755);
 }

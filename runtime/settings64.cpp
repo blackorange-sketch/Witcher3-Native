@@ -304,7 +304,26 @@ void prepareUserSettings()
 {
 	std::string docs = hostPath("C:\\Users\\Geralt\\Documents\\The Witcher 3");
 	for (size_t i = 1; i <= docs.size(); i++) if (i == docs.size() || docs[i] == '/') mkdir(docs.substr(0, i).c_str(), 0755);
-	std::string path = docs + "/user.settings";
+	std::string path = hostPath("C:\\Users\\Geralt\\Documents\\The Witcher 3\\user.settings");
+	if (path.compare(0, docs.size(), docs) != 0)
+	{
+		// the settings files are kept in the app's internal storage (hostPath): a copy in Documents that is newer
+		// (edited by hand, or from before) comes in
+		mkdir(path.substr(0, path.rfind('/')).c_str(), 0755);
+		for (const char* n : {"user.settings", "input.settings"})
+		{
+			std::string from = docs + "/" + n, to = path.substr(0, path.rfind('/') + 1) + n;
+			struct stat a, b;
+			if (stat(from.c_str(), &a) != 0 || (stat(to.c_str(), &b) == 0 && b.st_mtime >= a.st_mtime)) continue;
+			FILE* in = fopen(from.c_str(), "rb");
+			FILE* out = in ? fopen(to.c_str(), "wb") : nullptr;
+			char buf[65536]; size_t k;
+			if (out) while ((k = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, k, out);
+			if (out) fclose(out);
+			if (in) fclose(in);
+			log("%s: taken from Documents into the app's storage (%s)", n, to.c_str());
+		}
+	}
 	Ini ini;
 	ini.load(path);
 

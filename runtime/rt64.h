@@ -20,6 +20,7 @@ struct Config
 {
 	std::string gameRoot = ".";             // host folder of the game (what the guest sees as C:\Witcher3)
 	std::string dataRoot = "/tmp/w3-data";   // writable: Documents, AppData, temp
+	std::string fastRoot;                    // the app's internal storage (empty: none): files the game rewrites while it runs
 	std::string exePath;                    // host path of witcher3.exe
 	bool traceImports = false;              // log every import call
 	std::string nativeLibDir;               // Android: the app's native library folder (adrenotools hooks)

@@ -20,6 +20,7 @@ public class GameActivity extends SDLActivity {
         // this every shader a frame meets first was compiled again each session: the long hitches). DXVK loads the
         // file at start and writes it back as it grows. In the app's files, not its cache: Android may empty that.
         try {
+            android.system.Os.setenv("W3_FAST_DIR", getFilesDir().getAbsolutePath(), true);
             android.system.Os.setenv("DXVK_PIPELINE_CACHE_FILE", new java.io.File(getFilesDir(), "pipeline.cache").getAbsolutePath(), true);
         } catch (Exception ignored) {}
         super.onCreate(b);

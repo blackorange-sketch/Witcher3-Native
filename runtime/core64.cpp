@@ -260,6 +260,20 @@ std::string hostPath(const std::string& winPath)
 		std::lock_guard<std::mutex> l(cacheMu);
 		cache[lp] = out;
 	}
+	else if (!config.fastRoot.empty())
+	{
+		// the settings files the game rewrites every 10-20 s while it runs (delete, back up, write): on Android's
+		// shared storage that is 30-60 ms on the main thread each time (a hitch). They live in the app's internal
+		// storage instead (prepareUserSettings brings in a newer copy from Documents at start).
+		static const char* names[] = {"/user.settings", "/user.settings.bak", "/input.settings", "/input.settings.bak"};
+		std::string lo = lower(out);
+		for (const char* n : names)
+		{
+			size_t k = strlen(n);
+			if (lo.size() > k && lo.compare(lo.size() - k, k, n) == 0 && lo.find("/documents/the witcher 3/") != std::string::npos)
+				return config.fastRoot + "/settings" + n;
+		}
+	}
 	return out;
 }
 
