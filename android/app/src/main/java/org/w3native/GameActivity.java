@@ -116,7 +116,8 @@ public class GameActivity extends SDLActivity {
             getIntent().getBooleanExtra("onecore", false) ? "1" : "0",
             getIntent().getBooleanExtra("profile", false) ? "1" : "0",
             getIntent().getBooleanExtra("hud", false) ? "1" : "0",
-            getIntent().getBooleanExtra("relaxed", true) ? "1" : "0" };
+            getIntent().getBooleanExtra("relaxed", true) ? "1" : "0",
+            String.valueOf(getIntent().getIntExtra("quality", 0)) };
     }
 
     private static String str(String s) {

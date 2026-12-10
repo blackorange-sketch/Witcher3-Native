@@ -219,6 +219,9 @@ public class LauncherActivity extends Activity {
         pg = tabPages[1];
         resValue = chooserRow(pg, "RESOLUTION", "What the game draws at; the picture is stretched to the screen (lower: faster and cooler)",
                 this::stepRes, this::pickRes);
+        qualityValue = chooserRow(pg, "QUALITY", "Graphics preset written before the start (the GPU is the limit now: lower is faster)",
+                this::stepQuality, () -> pickFrom("QUALITY", java.util.Arrays.asList(QUALITY), prefs.getInt("quality", 0), i -> { setQuality(i); bump(qualityValue); }));
+        showQuality();
         LinearLayout drvRow = optionRow(pg, "VULKAN DRIVER", "Turnip from <game folder>/w3native/driver (.zip or .so): the phone's own driver lacks what the game needs");
         driverValue = label("", 11, GOLD, condensedBold, 0.05f);
         driverValue.setMaxWidth(dp(120));
@@ -552,6 +555,12 @@ public class LauncherActivity extends Activity {
         showRes();
     }
 
+    static final String[] QUALITY = { "AS IN GAME", "MINIMUM", "LOW", "MEDIUM" };
+    TextView qualityValue;
+    void showQuality() { qualityValue.setText(QUALITY[Math.max(0, Math.min(QUALITY.length - 1, prefs.getInt("quality", 0)))]); }
+    void setQuality(int i) { prefs.edit().putInt("quality", i).apply(); showQuality(); }
+    void stepQuality(int d) { setQuality((prefs.getInt("quality", 0) + d + QUALITY.length) % QUALITY.length); }
+
     void stepRes(int d) { if (!resolutions.isEmpty()) setRes((resIndex() + d + resolutions.size()) % resolutions.size()); }
 
     void pickRes() {
@@ -784,6 +793,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("profile", prefs.getBoolean("profile", false));
         i.putExtra("hud", prefs.getBoolean("hud", false));
         i.putExtra("relaxed", prefs.getBoolean("relaxed", true));
+        i.putExtra("quality", prefs.getInt("quality", 0));
         i.putExtra("lang", chosen(textLangs, "lang"));
         i.putExtra("speech", chosen(speechLangs, "speech"));
         i.putExtra("res", prefs.getString("res", ""));

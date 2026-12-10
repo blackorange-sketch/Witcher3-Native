@@ -143,6 +143,132 @@ struct Ini
 };
 }
 
+// The launcher's graphics presets, resolved from bin/config/r4game/user_config_matrix/pc/rendering.xml (the game's
+// own low / medium presets: the real keys behind its Virtual_* options) and postprocess.xml. "Minimum" is the low
+// preset with the post-processing (antialiasing, bloom, vignette) off too. The GPU limits the frame rate on phones.
+struct KV { const char* sec; const char* key; const char* value; };
+static const KV qMinimum[] = {
+	{"Foliage", "MaxVisibilityDepth", "4"},
+	{"Gameplay/EntityPool", "SpawnedLimit", "75"},
+	{"LevelOfDetail", "DecalsHideDistance", "15"},
+	{"Rendering", "AtlasTextureDownscale", "2"},
+	{"Rendering", "CascadeShadowFadeTreshold", "2.0"},
+	{"Rendering", "CascadeShadowQuality", "0"},
+	{"Rendering", "CascadeShadowmapSize", "1024"},
+	{"Rendering", "DetailTextureDownscale", "2"},
+	{"Rendering", "GlobalOceanTesselationFactor", "8"},
+	{"Rendering", "GrassDensity", "1400.0"},
+	{"Rendering", "HairWorksAALevel", "0"},
+	{"Rendering", "HairWorksLevel", "0"},
+	{"Rendering", "MaxAtlasTextureSize", "2048"},
+	{"Rendering", "MaxCascadeCount", "3"},
+	{"Rendering", "MaxCubeShadowSize", "256"},
+	{"Rendering", "MaxSpotShadowSize", "256"},
+	{"Rendering", "MaxTerrainShadowAtlasCount", "2"},
+	{"Rendering", "MaxTextureAnizotropy", "1"},
+	{"Rendering", "MaxTextureSize", "1024"},
+	{"Rendering", "TerrainErrorMetricMultiplier", "30"},
+	{"Rendering", "TerrainScreenSpaceErrorThreshold", "4.0"},
+	{"Rendering", "TerrainScreenSpaceErrorThresholdFar", "8.0"},
+	{"Rendering", "TextureDownscale", "2"},
+	{"Rendering", "TextureMemoryBudget", "200"},
+	{"Rendering", "UseDynamicWaterSimulation", "false"},
+	{"Rendering/SpeedTree", "FoliageDistanceScale", "0.8"},
+	{"Rendering/SpeedTree", "FoliageShadowDistanceScale", "8.0"},
+	{"Rendering/SpeedTree", "GrassDistanceScale", "0.5"},
+	{"PostProcess", "AllowMotionBlur", "false"},
+	{"PostProcess", "AllowBlur", "false"},
+	{"PostProcess", "AllowDOF", "false"},
+	{"PostProcess", "AllowChromaticAberration", "false"},
+	{"PostProcess", "AllowShafts", "false"},
+	{"PostProcess", "SSAOSolution", "0"},
+	{"PostProcess", "SharpenAmount", "0"},
+	{"PostProcess", "AllowAntialias", "false"},
+	{"PostProcess", "AllowBloom", "false"},
+	{"PostProcess", "AllowVignette", "false"},
+	{nullptr, nullptr, nullptr}
+};
+static const KV qLow[] = {
+	{"Foliage", "MaxVisibilityDepth", "4"},
+	{"Gameplay/EntityPool", "SpawnedLimit", "75"},
+	{"LevelOfDetail", "DecalsHideDistance", "15"},
+	{"Rendering", "AtlasTextureDownscale", "2"},
+	{"Rendering", "CascadeShadowFadeTreshold", "2.0"},
+	{"Rendering", "CascadeShadowQuality", "0"},
+	{"Rendering", "CascadeShadowmapSize", "1024"},
+	{"Rendering", "DetailTextureDownscale", "2"},
+	{"Rendering", "GlobalOceanTesselationFactor", "8"},
+	{"Rendering", "GrassDensity", "1400.0"},
+	{"Rendering", "HairWorksAALevel", "0"},
+	{"Rendering", "HairWorksLevel", "0"},
+	{"Rendering", "MaxAtlasTextureSize", "2048"},
+	{"Rendering", "MaxCascadeCount", "3"},
+	{"Rendering", "MaxCubeShadowSize", "256"},
+	{"Rendering", "MaxSpotShadowSize", "256"},
+	{"Rendering", "MaxTerrainShadowAtlasCount", "2"},
+	{"Rendering", "MaxTextureAnizotropy", "1"},
+	{"Rendering", "MaxTextureSize", "1024"},
+	{"Rendering", "TerrainErrorMetricMultiplier", "30"},
+	{"Rendering", "TerrainScreenSpaceErrorThreshold", "4.0"},
+	{"Rendering", "TerrainScreenSpaceErrorThresholdFar", "8.0"},
+	{"Rendering", "TextureDownscale", "2"},
+	{"Rendering", "TextureMemoryBudget", "200"},
+	{"Rendering", "UseDynamicWaterSimulation", "false"},
+	{"Rendering/SpeedTree", "FoliageDistanceScale", "0.8"},
+	{"Rendering/SpeedTree", "FoliageShadowDistanceScale", "8.0"},
+	{"Rendering/SpeedTree", "GrassDistanceScale", "0.5"},
+	{"PostProcess", "AllowMotionBlur", "false"},
+	{"PostProcess", "AllowBlur", "false"},
+	{"PostProcess", "AllowDOF", "false"},
+	{"PostProcess", "AllowChromaticAberration", "false"},
+	{"PostProcess", "AllowShafts", "false"},
+	{"PostProcess", "SSAOSolution", "0"},
+	{"PostProcess", "SharpenAmount", "0"},
+	{"PostProcess", "AllowAntialias", "true"},
+	{"PostProcess", "AllowBloom", "true"},
+	{nullptr, nullptr, nullptr}
+};
+static const KV qMedium[] = {
+	{"Foliage", "MaxVisibilityDepth", "8"},
+	{"Gameplay/EntityPool", "SpawnedLimit", "100"},
+	{"LevelOfDetail", "DecalsHideDistance", "30"},
+	{"Rendering", "AtlasTextureDownscale", "1"},
+	{"Rendering", "CascadeShadowFadeTreshold", "1.5"},
+	{"Rendering", "CascadeShadowQuality", "0"},
+	{"Rendering", "CascadeShadowmapSize", "1024"},
+	{"Rendering", "DetailTextureDownscale", "1"},
+	{"Rendering", "GlobalOceanTesselationFactor", "16"},
+	{"Rendering", "GrassDensity", "1600.0"},
+	{"Rendering", "HairWorksAALevel", "0"},
+	{"Rendering", "HairWorksLevel", "0"},
+	{"Rendering", "MaxAtlasTextureSize", "2048"},
+	{"Rendering", "MaxCascadeCount", "4"},
+	{"Rendering", "MaxCubeShadowSize", "512"},
+	{"Rendering", "MaxSpotShadowSize", "512"},
+	{"Rendering", "MaxTerrainShadowAtlasCount", "3"},
+	{"Rendering", "MaxTextureAnizotropy", "4"},
+	{"Rendering", "MaxTextureSize", "2048"},
+	{"Rendering", "TerrainErrorMetricMultiplier", "20"},
+	{"Rendering", "TerrainScreenSpaceErrorThreshold", "3.0"},
+	{"Rendering", "TerrainScreenSpaceErrorThresholdFar", "7.0"},
+	{"Rendering", "TextureDownscale", "1"},
+	{"Rendering", "TextureMemoryBudget", "300"},
+	{"Rendering", "UseDynamicWaterSimulation", "false"},
+	{"Rendering/SpeedTree", "FoliageDistanceScale", "1.0"},
+	{"Rendering/SpeedTree", "FoliageShadowDistanceScale", "12.0"},
+	{"Rendering/SpeedTree", "GrassDistanceScale", "0.8"},
+	{"PostProcess", "AllowMotionBlur", "false"},
+	{"PostProcess", "AllowBlur", "true"},
+	{"PostProcess", "AllowDOF", "true"},
+	{"PostProcess", "AllowChromaticAberration", "false"},
+	{"PostProcess", "AllowShafts", "true"},
+	{"PostProcess", "SSAOSolution", "1"},
+	{"PostProcess", "SharpenAmount", "1"},
+	{"PostProcess", "AllowAntialias", "true"},
+	{"PostProcess", "AllowBloom", "true"},
+	{nullptr, nullptr, nullptr}
+};
+
 void prepareUserSettings()
 {
 	std::string docs = hostPath("C:\\Users\\Geralt\\Documents\\The Witcher 3");
@@ -186,6 +312,13 @@ void prepareUserSettings()
 		if (!v.empty() && ini.get("General", "ConfigVersion") != v) { ini.set("General", "ConfigVersion", v); log("user.settings: ConfigVersion %s", v.c_str()); }
 	}
 	if (ini.get("Viewport", "FullScreenMode").empty()) ini.set("Viewport", "FullScreenMode", "2");
+	if (const char* e = getenv("W3_QUALITY")) config.quality = atoi(e);
+	if (config.quality >= 1 && config.quality <= 3)
+	{
+		const KV* q = config.quality == 1 ? qMinimum : config.quality == 2 ? qLow : qMedium;
+		for (; q->sec; q++) ini.set(q->sec, q->key, q->value);
+		log("user.settings: graphics preset %s", config.quality == 1 ? "minimum" : config.quality == 2 ? "low" : "medium");
+	}
 	ini.save(path);
 
 	std::string have;

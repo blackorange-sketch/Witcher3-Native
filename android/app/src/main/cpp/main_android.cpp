@@ -118,6 +118,7 @@ extern "C" int SDL_main(int argc, char** argv)
 	// the launcher's DXVK choices: the HUD (frame times, GPU load, draw calls), barriers between draws relaxed
 	if (argc > 13 && argv[13][0] == '1') setenv("DXVK_HUD", "fps,frametimes,gpuload,drawcalls,submissions,pipelines,memory,scale=2", 1);   // top left, under LB/LT: twice the size
 	if (argc > 14 && argv[14][0] == '1') setenv("DXVK_CONFIG", "d3d11.relaxedBarriers = True", 1);
+	if (argc > 15) rt::config.quality = atoi(argv[15]);
 	rt::log("DXVK: HUD %s, relaxed barriers %s", getenv("DXVK_HUD") ? "on" : "off", getenv("DXVK_CONFIG") ? "on" : "off");
 	rt::log("Witcher 3 Native " W3_BUILD_STR ": game %s, data %s, driver %s", rt::config.gameRoot.c_str(), rt::config.dataRoot.c_str(),
 		rt::config.vkDriver.empty() ? "system" : rt::config.vkDriver.c_str());

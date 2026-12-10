@@ -28,6 +28,7 @@ struct Config
 	bool skipVideos = true;                 // .usm videos (CRI Sofdec) are reported missing: their decoder crashes for now (W3_VIDEOS=1 plays them)
 	std::string gameLang = "en";
 	std::string textLang, speechLang;       // chosen in the launcher ("" = automatic)
+	int quality = 0;                        // the launcher's graphics preset: 0 as in the game, 1 minimum, 2 low, 3 medium
 	int renderScale = 100;                  // the game's resolution, percent of the screen's
 	int renderW = 0, renderH = 0;           // or exactly (from the launcher's list); 0: the screen's
 
