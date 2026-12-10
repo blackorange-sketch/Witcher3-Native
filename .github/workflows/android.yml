@@ -5,12 +5,17 @@ name: Android APK
 # DXVK and SDL2 are built for Android, and everything goes into one app. The result is the 'nightly' pre-release.
 on:
   workflow_dispatch:
+    inputs:
+      fast_memory:
+        description: 'Plain guest memory accesses (no TSO ordering): published as the nightly-fast release'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['runtime/**', 'tools/**', 'android/**', '.github/workflows/android.yml']
 
 concurrency:
-  group: apk-${{ github.ref }}
+  group: apk-${{ github.ref }}-${{ inputs.fast_memory }}
   cancel-in-progress: true
 
 permissions:
@@ -124,8 +129,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.ccache
-          key: ccache-${{ github.sha }}
-          restore-keys: ccache-
+          key: ccache-${{ inputs.fast_memory && 'fast-' || '' }}${{ github.sha }}
+          restore-keys: ccache-${{ inputs.fast_memory && 'fast-' || '' }}
       - name: Build APK
         working-directory: android
         env:
@@ -137,7 +142,7 @@ jobs:
           set -o pipefail
           gradle assembleRelease -PversionName=nightly -PversionCode=${{ github.run_number }} \
             -PliftedDir=${{ github.workspace }}/lifted -PliftedPhysxDir=${{ github.workspace }}/lifted_physx \
-            -Psdl2Dir=${{ github.workspace }}/deps/sdl2 -PadrenotoolsDir=${{ github.workspace }}/libadrenotools -PjniLibsDir=${{ github.workspace }}/jnilibs -PuseCcache=1 --no-daemon 2>&1 | tee ../gradle.log | grep -vE '^\s*$|C/C\+\+: (Building|\[)' | tail -200
+            -Psdl2Dir=${{ github.workspace }}/deps/sdl2 -PadrenotoolsDir=${{ github.workspace }}/libadrenotools -PjniLibsDir=${{ github.workspace }}/jnilibs -PuseCcache=1 ${{ inputs.fast_memory && '-PnoTso=1' || '' }} --no-daemon 2>&1 | tee ../gradle.log | grep -vE '^\s*$|C/C\+\+: (Building|\[)' | tail -200
           cp app/build/outputs/apk/release/app-release.apk ../witcher3-native.apk
           ls -la ../witcher3-native.apk
           ccache -s | head -8
@@ -152,9 +157,11 @@ jobs:
           git commit -qm "android build log ${GITHUB_SHA::7}" && git push -f origin HEAD:ci-logs
 
       - name: Publish nightly
-        env: { GH_TOKEN: '${{ github.token }}' }
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          REL: ${{ inputs.fast_memory && 'nightly-fast' || 'nightly' }}
         run: |
-          git tag -f nightly "$GITHUB_SHA" && git push -f origin refs/tags/nightly
+          git tag -f $REL "$GITHUB_SHA" && git push -f origin refs/tags/$REL
           {
             echo "**Test build** of \`${GITHUB_SHA::7}\` ($(date -u +%F\ %H:%M) UTC): early development, it is not playable yet."
             echo
@@ -168,6 +175,6 @@ jobs:
             echo "### Recent changes"
             git log --no-merges --pretty='- %s' -n 15
           } > notes.md
-          gh release view nightly >/dev/null 2>&1 || gh release create nightly --title "Nightly build" --notes "Nightly" --prerelease --target "$GITHUB_SHA"
-          gh release upload nightly witcher3-native.apk lift-stats.txt --clobber
-          gh release edit nightly --notes-file notes.md --prerelease
+          gh release view $REL >/dev/null 2>&1 || gh release create $REL --title "$REL build" --notes "Nightly" --prerelease --target "$GITHUB_SHA"
+          gh release upload $REL witcher3-native.apk lift-stats.txt --clobber
+          gh release edit $REL --notes-file notes.md --prerelease
