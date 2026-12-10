@@ -106,11 +106,15 @@ void explainHitches()
 		std::map<int, unsigned> guestTid;
 		for (auto& t : rt::threadIds()) guestTid[t.first] = t.second;
 		std::vector<std::pair<double, int>> order;
-		for (auto& e : th) if (e.second.total >= 3) order.push_back({(double)e.second.busy / e.second.total + (guestTid.count(e.first) ? 1.0 : 0.0), e.first});
+		// the main and presenting threads first, then the busiest of all others (DXVK's and the driver's too)
+		for (auto& e : th)
+			if (e.second.total >= 3)
+				order.push_back({(double)e.second.busy / e.second.total + (e.first == rt::focusTids[0].load() || e.first == rt::focusTids[1].load() ? 2.0 : 0.0), e.first});
 		std::sort(order.rbegin(), order.rend());
 		rt::log("hitch: a frame of %.0f ms", (to - from) / 1e6);
-		for (size_t j = 0; j < order.size() && j < 6; j++)
+		for (size_t j = 0; j < order.size() && j < 7; j++)
 		{
+			if (order[j].first < 0.05) break;
 			int tid = order[j].second;
 			Th& t = th[tid];
 			char comm[32] = "?", path[64];

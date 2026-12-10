@@ -1,3 +1,4 @@
+#include <vector>
 #include <ctime>
 // Files, directories and file mappings. Guest paths (C:\Witcher3\...) are mapped to host paths by rt::hostPath.
 #include <dirent.h>
@@ -349,6 +350,30 @@ IMPORT(KERNEL32, CopyFileW)
 	struct Note { const char* w; std::string a, b; uint64_t t; ~Note() { noteFileOp(w, a, b, t); } };
 	std::string a = hostPath(narrow(wstr(arg(c, 0)))), b = hostPath(narrow(wstr(arg(c, 1))));
 	Note note{"CopyFile", a, b, t0};
+	// the game rewrites user.settings while it runs (each time: delete, copy to .bak, delete, write): which lines
+	// changed since the last time, to find what makes it save
+	if (a.size() >= 13 && a.compare(a.size() - 13, 13, "user.settings") == 0)
+	{
+		static std::vector<std::string> last;
+		std::vector<std::string> now;
+		if (FILE* f = fopen(a.c_str(), "rb")) { char line[512]; while (fgets(line, sizeof line, f)) { std::string l(line); while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back(); now.push_back(l); } fclose(f); }
+		if (!last.empty())
+		{
+			std::string sec, changes;
+			int n = 0;
+			std::map<std::string, std::string> before;
+			for (auto& l : last) { if (!l.empty() && l[0] == '[') sec = l; else before[sec + l.substr(0, l.find('='))] = l; }
+			sec.clear();
+			for (auto& l : now)
+			{
+				if (!l.empty() && l[0] == '[') { sec = l; continue; }
+				auto it = before.find(sec + l.substr(0, l.find('=')));
+				if ((it == before.end() || it->second != l) && n++ < 6) changes += " " + sec + l + ";";
+			}
+			log("user.settings saved by the game: %d lines changed:%s", n, changes.c_str());
+		}
+		last = now;
+	}
 	FILE* in = fopen(a.c_str(), "rb");
 	if (!in) { setLastError(2); ret(c, 0); return; }
 	if (arg(c, 2)) { struct stat st; if (stat(b.c_str(), &st) == 0) { fclose(in); setLastError(80); ret(c, 0); return; } }
