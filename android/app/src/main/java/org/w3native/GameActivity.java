@@ -21,6 +21,7 @@ public class GameActivity extends SDLActivity {
         if (android.os.Build.VERSION.SDK_INT >= 28)
             getWindow().getAttributes().layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         hideBars();
+        fixSurfaceSize();
         if (getIntent().getBooleanExtra("pad", true))
             addContentView(new GamepadView(this), new android.view.ViewGroup.LayoutParams(-1, -1));
         // the frame rate, top centre (with the launcher's HUD option): frames counted at the game's Present
@@ -68,6 +69,26 @@ public class GameActivity extends SDLActivity {
                 h.postDelayed(this, 200);
             }
         }, 500);
+    }
+
+    // The surface's buffers at the game's own resolution: the display hardware stretches them to the screen for free.
+    // (Otherwise DXVK scales every frame up to 2800x1260 on the GPU and the compositor moves three times the pixels.)
+    private void fixSurfaceSize() {
+        if (!getIntent().getBooleanExtra("scaler", true) || mSurface == null) return;
+        String res = getIntent().getStringExtra("res");
+        if (res == null || res.isEmpty()) return;
+        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        int sw = Math.max(dm.widthPixels, dm.heightPixels), sh = Math.min(dm.widthPixels, dm.heightPixels);
+        int w = 0, h = 0;
+        try {
+            int x = res.indexOf('x');
+            if (x > 0) { w = Integer.parseInt(res.substring(0, x).trim()); h = Integer.parseInt(res.substring(x + 1).trim()); }
+            else { int p = Integer.parseInt(res.replace("%", "").trim()); if (p > 0 && p < 100) { w = sw * p / 100; h = sh * p / 100; } }
+        } catch (NumberFormatException e) { return; }
+        w &= ~1; h &= ~1;
+        if (w <= 0 || h <= 0 || w >= sw) return;
+        mSurface.getHolder().setFixedSize(w, h);
     }
 
     // frames the game has shown (libmain.so)

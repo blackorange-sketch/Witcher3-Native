@@ -232,6 +232,7 @@ public class LauncherActivity extends Activity {
         driverValue.setGravity(Gravity.END);
         drvRow.addView(driverValue);
         toggleRow(pg, "USE TURNIP", "Off: the system Vulkan driver", "turnip", true);
+        toggleRow(pg, "SCREEN SCALER", "The display stretches the game's picture to the screen, not the GPU (faster)", "scaler", true);
         toggleRow(pg, "RELAXED BARRIERS", "Fewer waits between draws on the GPU (faster; rare glitches)", "relaxed", true);
         toggleRow(pg, "FPS COUNTER", "The frame rate and frame time at the top of the screen (and the DXVK HUD)", "hud", false);
 
@@ -804,6 +805,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("relaxed", prefs.getBoolean("relaxed", true));
         i.putExtra("quality", prefs.getInt("quality", 0));
         i.putExtra("gpumode", prefs.getInt("gpumode", 0));
+        i.putExtra("scaler", prefs.getBoolean("scaler", true));
         i.putExtra("gpudiag", prefs.getBoolean("gpudiag", false));
         i.putExtra("lang", chosen(textLangs, "lang"));
         i.putExtra("speech", chosen(speechLangs, "speech"));
