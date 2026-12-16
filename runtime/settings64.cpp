@@ -362,6 +362,14 @@ void prepareUserSettings()
 		if (!v.empty() && ini.get("General", "ConfigVersion") != v) { ini.set("General", "ConfigVersion", v); log("user.settings: ConfigVersion %s", v.c_str()); }
 	}
 	if (ini.get("Viewport", "FullScreenMode").empty()) ini.set("Viewport", "FullScreenMode", "2");
+	// the game's own frame limit (menu: frame rate limit, [Engine] LimitFPS) waits by spinning on the clock: with
+	// 30 the main thread spent 60% of its time in that loop (f_1400f06d0) on a fast core, heat that the GPU's clock
+	// then pays for. With the launcher's FRAME LIMIT the frames are timed by it instead (a sleep): the game's is off.
+	if (config.fpsLimit > 0)
+	{
+		std::string was = ini.get("Engine", "LimitFPS");
+		if (was != "0") { ini.set("Engine", "LimitFPS", "0"); log("user.settings: the game's frame limit (%s) off, the launcher's FRAME LIMIT times the frames", was.empty() ? "default" : was.c_str()); }
+	}
 	if (const char* e = getenv("W3_QUALITY")) config.quality = atoi(e);
 	if (config.quality >= 1 && config.quality <= 4)
 	{
