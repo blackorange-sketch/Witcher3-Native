@@ -81,6 +81,10 @@ int64_t lastWant = 0, refresh = 0, phase = 0, lastActual = 0, lastActualWant = 0
 PaceLevel level;
 uint64_t shown = 0, missed = 0, stalls = 0, gaps = 0, evenGaps = 0, asked = 0, taken = 0;
 int64_t sumGap = 0, worstGap = 0, sumDelay = 0, sumShown = 0, shownN = 0;
+// the late frames: was the frame ready by the time it asked for (earliest <= want: the screen's side missed it,
+// a compositor late on the GPU) or not (the game's GPU work was not done)
+uint64_t lateReady = 0, lateNotReady = 0, lateUnknown = 0;
+int64_t lateBehind = 0;   // sum of (earliest - want) over the late frames that were not ready
 
 void done(uint64_t id)
 {
@@ -113,7 +117,7 @@ int64_t take(uint64_t id)
 	if (want > (int64_t)nowNs() + 1000000) { asked++; return want; }
 	return 0;
 }
-void presented(uint64_t id, int64_t actual, int64_t)
+void presented(uint64_t id, int64_t actual, int64_t earliest)
 {
 	int64_t P = pacePeriod.load(std::memory_order_relaxed);
 	std::lock_guard<std::mutex> l(mu);
@@ -136,7 +140,13 @@ void presented(uint64_t id, int64_t actual, int64_t)
 			if (std::llabs(g - P) < 2000000) evenGaps++;
 		}
 		int64_t a = p.want - lastActualWant;
-		if (std::llabs(a - P) < R / 2 && g > P + R / 2 && g <= P + 2 * R) { missed++; late = true; }
+		if (std::llabs(a - P) < R / 2 && g > P + R / 2 && g <= P + 2 * R)
+		{
+			missed++; late = true;
+			if (earliest <= 0) lateUnknown++;
+			else if (earliest <= p.want + R / 2) lateReady++;
+			else { lateNotReady++; lateBehind += earliest - p.want; }
+		}
 	}
 	lastActual = actual; lastActualWant = p.want;
 	if (level.frame(late)) lastWant = 0;   // another delay: a new cadence
@@ -148,6 +158,9 @@ void presented(uint64_t id, int64_t actual, int64_t)
 		log("pacing: %llu of 900 frames late, %llu stalls of the game; %.0f%% of the gaps within 2 ms of %.1f ms (average %.2f, longest %.1f); asked %.1f ms after handing over (%llu of %llu in time), on the screen after %.1f ms; delay now %.0f ms, late by delay:%s",
 			(unsigned long long)missed, (unsigned long long)stalls, gaps ? 100.0 * evenGaps / gaps : 0.0, P / 1e6, gaps ? sumGap / 1e6 / gaps : 0.0, worstGap / 1e6,
 			taken ? sumDelay / 1e6 / taken : 0.0, (unsigned long long)asked, (unsigned long long)taken, shownN ? sumShown / 1e6 / shownN : 0.0, P * level.level / 4e6, lv.c_str());
+		log("pacing: of the late frames %llu were ready in time (the screen side missed them), %llu were not (GPU, %.1f ms behind on average), %llu unknown",
+			(unsigned long long)lateReady, (unsigned long long)lateNotReady, lateNotReady ? lateBehind / 1e6 / lateNotReady : 0.0, (unsigned long long)lateUnknown);
+		lateReady = lateNotReady = lateUnknown = 0; lateBehind = 0;
 		missed = stalls = gaps = evenGaps = asked = taken = 0; sumGap = worstGap = sumDelay = sumShown = shownN = 0;
 	}
 }
