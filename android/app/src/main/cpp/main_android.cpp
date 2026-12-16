@@ -108,6 +108,7 @@ extern "C" int SDL_main(int argc, char** argv)
 		if (sscanf(argv[10], "%dx%d", &w, &h) == 2) { rt::config.renderW = w; rt::config.renderH = h; }
 		else rt::config.renderScale = atoi(argv[10]);
 	}
+	rt::config.framePacing = !(argc > 20 && argv[20][0] == '0');   // the launcher's FRAME PACING box
 	rt::config.profile = argc > 12 && argv[12][0] == '1';         // the launcher's profiler box
 	if (argc > 11 && argv[11][0] == '1')
 	{

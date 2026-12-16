@@ -1,8 +1,85 @@
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index 279cfcf1..4a971a93 100644
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -5,6 +5,9 @@
+ #include "../dxvk/dxvk_shader_spirv.h"
+ 
+ #include "../util/util_win32_compat.h"
++#ifdef __ANDROID__
++#include "../util/util_android_pace.h"
++#endif
+ 
+ #include <d3d11_composition_vert.h>
+ #include <d3d11_composition_frag.h>
+@@ -506,6 +509,10 @@ namespace dxvk {
+     }
+ 
+     m_frameId += 1;
++#ifdef __ANDROID__
++    if (AndroidPace::get().done)
++      AndroidPace::get().done(m_frameId);   // the game handed this frame over now
++#endif
+ 
+     // Latch latency frame ID for Reflex markers and replace it
+     // with zero in order to avoid submitting any marker twice.
+diff --git a/src/dxvk/dxvk_device_info.cpp b/src/dxvk/dxvk_device_info.cpp
+index 0720e783..e3487ab9 100644
+--- a/src/dxvk/dxvk_device_info.cpp
++++ b/src/dxvk/dxvk_device_info.cpp
+@@ -50,6 +50,7 @@ namespace dxvk {
+     HANDLE_EXT(khrExternalMemoryWin32);            \
+     HANDLE_EXT(khrExternalSemaphoreWin32);         \
+     HANDLE_EXT(khrIncrementalPresent);             \
++    HANDLE_EXT(googleDisplayTiming);               \
+     HANDLE_EXT(khrLoadStoreOpNone);                \
+     HANDLE_EXT(khrMaintenance5);                   \
+     HANDLE_EXT(khrMaintenance6);                   \
+@@ -1077,6 +1078,9 @@ namespace dxvk {
+       /* Dirty rects for presentation */
+       ENABLE_EXT(khrIncrementalPresent, false),
+ 
++      /* Android: the time each frame reaches the screen (frame pacing) */
++      ENABLE_EXT(googleDisplayTiming, false),
++
+       /* LOAD_OP_NONE for certain tiler optimizations. Core feature
+        * in Vulkan 1.4, so probably supported by everything we need. */
+       ENABLE_EXT(khrLoadStoreOpNone, true),
+diff --git a/src/dxvk/dxvk_device_info.h b/src/dxvk/dxvk_device_info.h
+index 5776f3c5..26d1b8c5 100644
+--- a/src/dxvk/dxvk_device_info.h
++++ b/src/dxvk/dxvk_device_info.h
+@@ -94,6 +94,7 @@ namespace dxvk {
+     VkBool32                                                  khrExternalMemoryWin32          = VK_FALSE;
+     VkBool32                                                  khrExternalSemaphoreWin32       = VK_FALSE;
+     VkBool32                                                  khrIncrementalPresent           = VK_FALSE;
++    VkBool32                                                  googleDisplayTiming             = VK_FALSE;
+     VkBool32                                                  khrLoadStoreOpNone              = VK_FALSE;
+     VkPhysicalDeviceMaintenance5FeaturesKHR                   khrMaintenance5                 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR };
+     VkPhysicalDeviceMaintenance6FeaturesKHR                   khrMaintenance6                 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_6_FEATURES_KHR };
+@@ -174,6 +175,7 @@ namespace dxvk {
+     VkExtensionProperties khrExternalMemoryWin32            = vk::makeExtension(VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME);
+     VkExtensionProperties khrExternalSemaphoreWin32         = vk::makeExtension(VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME);
+     VkExtensionProperties khrIncrementalPresent             = vk::makeExtension(VK_KHR_INCREMENTAL_PRESENT_EXTENSION_NAME);
++    VkExtensionProperties googleDisplayTiming               = vk::makeExtension(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+     VkExtensionProperties khrLoadStoreOpNone                = vk::makeExtension(VK_KHR_LOAD_STORE_OP_NONE_EXTENSION_NAME);
+     VkExtensionProperties khrMaintenance5                   = vk::makeExtension(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+     VkExtensionProperties khrMaintenance6                   = vk::makeExtension(VK_KHR_MAINTENANCE_6_EXTENSION_NAME);
 diff --git a/src/dxvk/dxvk_presenter.cpp b/src/dxvk/dxvk_presenter.cpp
-index efb0e410..a685a506 100644
+index efb0e410..6e960219 100644
 --- a/src/dxvk/dxvk_presenter.cpp
 +++ b/src/dxvk/dxvk_presenter.cpp
-@@ -109,6 +109,14 @@ namespace dxvk {
+@@ -4,6 +4,9 @@
+ #include "dxvk_presenter.h"
+ 
+ #include "../util/util_sleep.h"
++#ifdef __ANDROID__
++#include "../util/util_android_pace.h"
++#endif
+ 
+ #include "../wsi/wsi_window.h"
+ 
+@@ -109,6 +112,14 @@ namespace dxvk {
          sync.acquire, VK_NULL_HANDLE, &m_imageIndex);
      }
  
@@ -17,7 +94,46 @@ index efb0e410..a685a506 100644
      // This is a normal occurence, but may be useful for
      // debugging purposes in case WSI goes wrong somehow.
      if (m_acquireStatus != VK_SUCCESS && m_swapchain)
-@@ -291,6 +299,10 @@ namespace dxvk {
+@@ -286,11 +297,49 @@ namespace dxvk {
+     if (m_hasIncrementalPresent && !m_presentRepaint && m_acquireStatus == VK_SUCCESS && rectCount)
+       regionInfo.pNext = const_cast<void*>(std::exchange(info.pNext, &regionInfo));
+ 
++#ifdef __ANDROID__
++    // Frame pacing (util_android_pace.h): each frame asks for its time on the screen, so frames reach it evenly
++    // whatever the GPU's time per frame; the past frames' real times go back to the host.
++    VkPresentTimeGOOGLE presentTime = { };
++    VkPresentTimesInfoGOOGLE presentTimes = { VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE };
++    const AndroidPace& pace = AndroidPace::get();
++
++    if (pace.take && frameId && m_device->features().googleDisplayTiming) {
++      static uint64_t presents = 0u;
++
++      if (presents++ % 300u == 0u) {
++        VkRefreshCycleDurationGOOGLE cycle = { };
++        if (m_vkd->vkGetRefreshCycleDurationGOOGLE(m_vkd->device(), m_swapchain, &cycle) == VK_SUCCESS)
++          pace.refresh(int64_t(cycle.refreshDuration));
++      }
++
++      VkPastPresentationTimingGOOGLE past[16];
++      uint32_t pastCount = 16u;
++      VkResult pr = m_vkd->vkGetPastPresentationTimingGOOGLE(m_vkd->device(), m_swapchain, &pastCount, past);
++
++      if (pr == VK_SUCCESS || pr == VK_INCOMPLETE) {
++        for (uint32_t i = 0; i < pastCount; i++)
++          pace.presented(past[i].presentID, int64_t(past[i].actualPresentTime), int64_t(past[i].earliestPresentTime));
++      }
++
++      // the screen reports a frame by its 32-bit id: the host matches it back to the low 32 bits of frameId
++      presentTime.presentID = uint32_t(frameId) ? uint32_t(frameId) : 1u;
++      presentTime.desiredPresentTime = uint64_t(std::max<int64_t>(0, pace.take(frameId)));
++      presentTimes.swapchainCount = 1u;
++      presentTimes.pTimes = &presentTime;
++      presentTimes.pNext = std::exchange(info.pNext, &presentTimes);
++    }
++#endif
++
+     if (latencyFrameId)
+       setLatencyMarker(latencyFrameId, VK_LATENCY_MARKER_PRESENT_START_NV);
  
      VkResult status = m_vkd->vkQueuePresentKHR(
        m_device->queues().graphics.queueHandle, &info);
@@ -28,6 +144,52 @@ index efb0e410..a685a506 100644
  
      if (latencyFrameId)
        setLatencyMarker(latencyFrameId, VK_LATENCY_MARKER_PRESENT_END_NV);
+diff --git a/src/util/util_android_pace.h b/src/util/util_android_pace.h
+new file mode 100644
+index 00000000..3081350b
+--- /dev/null
++++ b/src/util/util_android_pace.h
+@@ -0,0 +1,40 @@
++#pragma once
++
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++
++namespace dxvk {
++
++  /**
++   * \brief Frame pacing hooks of the Android host (Witcher 3 Native)
++   *
++   * The host notes when the game handed each frame over (\c done, on the game's thread) and picks the time the
++   * screen should show it (\c take, CLOCK_MONOTONIC ns for VK_GOOGLE_display_timing, 0: as soon as ready); the
++   * screen's real times come back through \c presented. The host passes its functions in DXVK_ANDROID_PACE
++   * ("done,take,presented,refresh" as hex addresses), set before it loads DXVK.
++   */
++  struct AndroidPace {
++    void    (*done)     (uint64_t frameId) = nullptr;
++    int64_t (*take)     (uint64_t frameId) = nullptr;
++    void    (*presented)(uint64_t frameId, int64_t actual, int64_t earliest) = nullptr;
++    void    (*refresh)  (int64_t ns) = nullptr;
++
++    static const AndroidPace& get() {
++      static const AndroidPace hooks = [] {
++        AndroidPace h;
++        unsigned long long a = 0, b = 0, c = 0, d = 0;
++        const char* e = std::getenv("DXVK_ANDROID_PACE");
++        if (e && std::sscanf(e, "%llx,%llx,%llx,%llx", &a, &b, &c, &d) == 4) {
++          h.done = reinterpret_cast<void (*)(uint64_t)>(uintptr_t(a));
++          h.take = reinterpret_cast<int64_t (*)(uint64_t)>(uintptr_t(b));
++          h.presented = reinterpret_cast<void (*)(uint64_t, int64_t, int64_t)>(uintptr_t(c));
++          h.refresh = reinterpret_cast<void (*)(int64_t)>(uintptr_t(d));
++        }
++        return h;
++      }();
++      return hooks;
++    }
++  };
++
++}
 diff --git a/src/vulkan/vulkan_loader.cpp b/src/vulkan/vulkan_loader.cpp
 index a9d8ffb9..e1f3ed7b 100644
 --- a/src/vulkan/vulkan_loader.cpp
@@ -217,6 +379,22 @@ index a9d8ffb9..e1f3ed7b 100644
      if (m_owned)
        this->vkDestroyDevice(m_device, nullptr);
    }
+diff --git a/src/vulkan/vulkan_loader.h b/src/vulkan/vulkan_loader.h
+index c24698c5..f1a6b6af 100644
+--- a/src/vulkan/vulkan_loader.h
++++ b/src/vulkan/vulkan_loader.h
+@@ -515,6 +515,11 @@ namespace dxvk::vk {
+     VULKAN_FN(vkCmdBindDescriptorBufferEmbeddedSamplers2EXT);
+     #endif
+ 
++    #ifdef VK_GOOGLE_display_timing
++    VULKAN_FN(vkGetPastPresentationTimingGOOGLE);
++    VULKAN_FN(vkGetRefreshCycleDurationGOOGLE);
++    #endif
++
+     #ifdef VK_KHR_present_wait
+     VULKAN_FN(vkWaitForPresentKHR);
+     #endif
 diff --git a/src/wsi/sdl2/wsi_platform_sdl2.cpp b/src/wsi/sdl2/wsi_platform_sdl2.cpp
 index 203cb6d9..d8c02558 100644
 --- a/src/wsi/sdl2/wsi_platform_sdl2.cpp

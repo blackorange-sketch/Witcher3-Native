@@ -16,6 +16,7 @@
 #include "imports64.h"
 #include "rt64.h"
 #include "wsi64.h"
+#include "pacelevel.h"
 
 using namespace rt;
 
@@ -23,6 +24,8 @@ namespace
 {
 void* dxgiLib = nullptr;
 void* d3d11Lib = nullptr;
+
+namespace pace { void done(uint64_t); int64_t take(uint64_t); void presented(uint64_t, int64_t, int64_t); void refreshCycle(int64_t); }
 
 void loadDxvk()
 {
@@ -42,6 +45,13 @@ void loadDxvk()
 		}
 		else log("Vulkan: the system driver");
 #endif
+		// frame pacing: DXVK calls these (util_android_pace.h in the DXVK patch)
+		{
+			char b[128];
+			snprintf(b, sizeof b, "%llx,%llx,%llx,%llx", (unsigned long long)(uintptr_t)&pace::done, (unsigned long long)(uintptr_t)&pace::take,
+				(unsigned long long)(uintptr_t)&pace::presented, (unsigned long long)(uintptr_t)&pace::refreshCycle);
+			setenv("DXVK_ANDROID_PACE", b, 1);
+		}
 		std::string dir = getenv("W3_DXVK_DIR") ? getenv("W3_DXVK_DIR") : ".";
 		dxgiLib = dlopen((dir + "/libdxvk_dxgi.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
 		if (!dxgiLib) dxgiLib = dlopen("libdxvk_dxgi.so", RTLD_NOW | RTLD_GLOBAL);
@@ -52,6 +62,101 @@ void loadDxvk()
 }
 
 static uint64_t nowNs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec; }
+
+// ---- frame pacing (launcher: FRAME PACING, with a FRAME LIMIT), as in RA3 Native
+// The limiter hands frames over on a steady cadence; the GPU then takes a varying time for each, and a frame that is
+// ready late misses its refresh (one frame shown twice, the next one skipped: a jerk). With VK_GOOGLE_display_timing
+// (DXVK, util_android_pace.h) every frame asks for its time on the screen, a fixed delay after it was handed over,
+// half a refresh before a refresh: the screen then shows frames exactly one period apart whatever the GPU did.
+// The delay adapts (pacelevel.h): the late frames are counted at each delay and the best one kept.
+std::atomic<int64_t> pacePeriod{0};   // the limiter's period while pacing (0: off)
+namespace pace
+{
+std::mutex mu;
+struct Pending { uint64_t id; int64_t done, want; };
+Pending pend[32];
+int64_t doneAt[32];
+uint64_t doneId[32];
+int64_t lastWant = 0, refresh = 0, phase = 0, lastActual = 0, lastActualWant = 0;
+PaceLevel level;
+uint64_t shown = 0, missed = 0, stalls = 0, gaps = 0, evenGaps = 0, asked = 0, taken = 0;
+int64_t sumGap = 0, worstGap = 0, sumDelay = 0, sumShown = 0, shownN = 0;
+
+void done(uint64_t id)
+{
+	std::lock_guard<std::mutex> l(mu);
+	doneAt[id % 32] = (int64_t)nowNs(); doneId[id % 32] = id;
+}
+int64_t take(uint64_t id)
+{
+	int64_t P = pacePeriod.load(std::memory_order_relaxed);
+	std::lock_guard<std::mutex> l(mu);
+	static bool told = false;
+	if (!told) { told = true; log("pacing: the screen takes each frame's time (VK_GOOGLE_display_timing)%s", P ? "" : "; off until a frame limit is on"); }
+	if (!P || doneId[id % 32] != id) { lastWant = 0; return 0; }
+	int64_t t = doneAt[id % 32], want = t + P * level.level / 4;
+	if (lastWant)
+	{
+		int64_t nom = lastWant + P;   // keep the cadence while it stays near done + delay
+		if (want > nom - P / 2 && want < nom + P / 4) want = nom;
+	}
+	int64_t R = refresh ? refresh : (int64_t)refreshNs.load(std::memory_order_relaxed);
+	int64_t ph = phase ? phase : (int64_t)lastVsyncNs.load(std::memory_order_relaxed);
+	if (R > 0 && ph)
+	{
+		int64_t d = want - ph, k = d / R + (d % R > 0 ? 1 : 0);   // the first refresh at or after want
+		want = ph + k * R - R / 2;
+	}
+	lastWant = want;
+	pend[(uint32_t)id % 32] = {(uint32_t)id, t, want};
+	sumDelay += want - t; taken++;
+	if (want > (int64_t)nowNs() + 1000000) { asked++; return want; }
+	return 0;
+}
+void presented(uint64_t id, int64_t actual, int64_t)
+{
+	int64_t P = pacePeriod.load(std::memory_order_relaxed);
+	std::lock_guard<std::mutex> l(mu);
+	if (actual <= 0 || !P) return;
+	phase = actual;   // refreshes happen at actual + k * refresh
+	Pending p = pend[id % 32];
+	if (p.id != id) return;
+	int64_t R = refresh ? refresh : (int64_t)refreshNs.load(std::memory_order_relaxed);
+	if (R <= 0) R = 8333333;
+	shown++;
+	if (p.done) { sumShown += actual - p.done; shownN++; }
+	bool late = false;
+	if (lastActual)
+	{
+		int64_t g = actual - lastActual;
+		if (g > 3 * P) stalls++;   // the game itself stalled (loading, a hitch): no delay hides that
+		else
+		{
+			gaps++; sumGap += g; worstGap = std::max(worstGap, g);
+			if (std::llabs(g - P) < 2000000) evenGaps++;
+		}
+		int64_t a = p.want - lastActualWant;
+		if (std::llabs(a - P) < R / 2 && g > P + R / 2 && g <= P + 2 * R) { missed++; late = true; }
+	}
+	lastActual = actual; lastActualWant = p.want;
+	if (level.frame(late)) lastWant = 0;   // another delay: a new cadence
+	if (shown % 900 == 0)
+	{
+		std::string lv;
+		for (int i = PaceLevel::kMin; i <= PaceLevel::kMax; i++)
+			if (level.seen[i]) { char b[40]; snprintf(b, sizeof b, " %.0f ms %.1f%%", P * i / 4e6, 100.0 * level.rate[i]); lv += b; }
+		log("pacing: %llu of 900 frames late, %llu stalls of the game; %.0f%% of the gaps within 2 ms of %.1f ms (average %.2f, longest %.1f); asked %.1f ms after handing over (%llu of %llu in time), on the screen after %.1f ms; delay now %.0f ms, late by delay:%s",
+			(unsigned long long)missed, (unsigned long long)stalls, gaps ? 100.0 * evenGaps / gaps : 0.0, P / 1e6, gaps ? sumGap / 1e6 / gaps : 0.0, worstGap / 1e6,
+			taken ? sumDelay / 1e6 / taken : 0.0, (unsigned long long)asked, (unsigned long long)taken, shownN ? sumShown / 1e6 / shownN : 0.0, P * level.level / 4e6, lv.c_str());
+		missed = stalls = gaps = evenGaps = asked = taken = 0; sumGap = worstGap = sumDelay = sumShown = shownN = 0;
+	}
+}
+void refreshCycle(int64_t ns)
+{
+	std::lock_guard<std::mutex> l(mu);
+	if (ns > 0 && std::llabs(ns - refresh) > 100000) { refresh = ns; log("pacing: screen refresh %.1f Hz (display timing)", 1e9 / ns); }
+}
+}
 
 // IDXGISwapChain::Present (vtable 8) counted: the loading screen of the Android app goes when frames come
 void present(CPU* c, uint64_t addr)
@@ -92,6 +197,7 @@ void present(CPU* c, uint64_t addr)
 			if (next > vsync) next -= phase;
 			if (next <= now) next += refresh;
 		}
+		pacePeriod.store(config.framePacing ? (int64_t)period : 0, std::memory_order_relaxed);
 		timespec ts{(time_t)(next / 1000000000ull), (long)(next % 1000000000ull)};
 		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {}
 		next += period;

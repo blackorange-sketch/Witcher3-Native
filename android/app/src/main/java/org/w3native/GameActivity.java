@@ -208,7 +208,8 @@ public class GameActivity extends SDLActivity {
             String.valueOf(getIntent().getIntExtra("gpumode", 0)),
             getIntent().getBooleanExtra("gpudiag", false) ? "1" : "0",
             String.valueOf(getIntent().getIntExtra("fpslimit", 0)),
-            getIntent().getBooleanExtra("bigcores", true) ? "1" : "0" };
+            getIntent().getBooleanExtra("bigcores", true) ? "1" : "0",
+            getIntent().getBooleanExtra("pacing", true) ? "1" : "0" };
     }
 
     private static String str(String s) {

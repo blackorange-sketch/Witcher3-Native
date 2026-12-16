@@ -236,6 +236,7 @@ public class LauncherActivity extends Activity {
                 d -> setFps((fpsIndex() + d + FPS.length) % FPS.length),
                 () -> { List<String> n = new ArrayList<>(); for (int v : FPS) n.add(v == 0 ? "OFF" : v + " FPS"); pickFrom("FRAME LIMIT", n, fpsIndex(), i -> { setFps(i); bump(fpsValue); }); });
         setFps(fpsIndex());
+        toggleRow(pg, "FRAME PACING", "With a frame limit: every frame stays on the screen for the same time, as with V-sync on a PC (steadier motion). Off: each frame shows as soon as it is ready", "pacing", true);
         toggleRow(pg, "SCREEN SCALER", "The display stretches the game's picture to the screen, not the GPU (faster)", "scaler", true);
         toggleRow(pg, "RELAXED BARRIERS", "Fewer waits between draws on the GPU (faster; rare glitches)", "relaxed", true);
         toggleRow(pg, "FPS COUNTER", "The frame rate and frame time at the top of the screen", "hud", false);
@@ -844,6 +845,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("scaler", prefs.getBoolean("scaler", true));
         i.putExtra("fpslimit", prefs.getInt("fpslimit", 0));
         i.putExtra("bigcores", prefs.getBoolean("bigcores", true));
+        i.putExtra("pacing", prefs.getBoolean("pacing", true));
         i.putExtra("gpudiag", prefs.getBoolean("gpudiag", false));
         i.putExtra("lang", chosen(textLangs, "lang"));
         i.putExtra("speech", chosen(speechLangs, "speech"));

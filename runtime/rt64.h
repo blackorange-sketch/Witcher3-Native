@@ -30,6 +30,7 @@ struct Config
 	std::string gameLang = "en";
 	std::string textLang, speechLang;       // chosen in the launcher ("" = automatic)
 	int fpsLimit = 0;
+	bool framePacing = true;                // frames ask for their time on the screen (with a frame limit)
 	bool bigCores = true;                   // game threads on the fast CPU cores only                       // frames a second at most (0: no limit)
 	int quality = 0;                        // the launcher's graphics preset: 0 as in the game, 1 minimum, 2 low, 3 medium, 4 mobile
 	int renderScale = 100;                  // the game's resolution, percent of the screen's
