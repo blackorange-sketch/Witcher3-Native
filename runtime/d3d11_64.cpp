@@ -72,6 +72,7 @@ static uint64_t nowNs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return
 std::atomic<int64_t> pacePeriod{0};   // the limiter's period while pacing (0: off)
 namespace pace
 {
+std::atomic<int64_t> refreshReal{0};   // the screen's refresh as display timing reports it
 std::mutex mu;
 struct Pending { uint64_t id; int64_t done, want; };
 Pending pend[32];
@@ -144,7 +145,7 @@ void presented(uint64_t id, int64_t actual, int64_t earliest)
 		{
 			missed++; late = true;
 			if (earliest <= 0) lateUnknown++;
-			else if (earliest <= p.want + R / 2) lateReady++;
+			else if (earliest <= p.want + R / 2 + 1000000) lateReady++;   // earliest is a refresh: the one after want
 			else { lateNotReady++; lateBehind += earliest - p.want; }
 		}
 	}
@@ -167,6 +168,7 @@ void presented(uint64_t id, int64_t actual, int64_t earliest)
 void refreshCycle(int64_t ns)
 {
 	std::lock_guard<std::mutex> l(mu);
+	if (ns > 0) refreshReal.store(ns, std::memory_order_relaxed);
 	if (ns > 0 && std::llabs(ns - refresh) > 100000) { refresh = ns; log("pacing: screen refresh %.1f Hz (display timing)", 1e9 / ns); }
 }
 }
@@ -183,6 +185,12 @@ void present(CPU* c, uint64_t addr)
 		static uint64_t next = 0;
 		uint64_t now = nowNs(), period = 1000000000ull / (uint64_t)config.fpsLimit;
 		uint64_t refresh = refreshNs.load(std::memory_order_relaxed), vsync = lastVsyncNs.load(std::memory_order_relaxed);
+		// the screen's real refresh from display timing when known: Android reports 60.0 Hz for a screen that runs at
+		// 60.2, and 33.33 ms frames on a 33.22 ms pair of refreshes drift off it (one frame shown late every few seconds)
+		{
+			int64_t real = pace::refreshReal.load(std::memory_order_relaxed);
+			if (real > 0 && refresh && std::llabs(real - (int64_t)refresh) < (int64_t)refresh / 50) refresh = (uint64_t)real;
+		}
 		// a limit the screen's rate does not divide (40 while Android keeps 60 Hz) judders on every frame: the
 		// nearest even rate below it instead (60 Hz: 30), noted once per change
 		if (refresh)
