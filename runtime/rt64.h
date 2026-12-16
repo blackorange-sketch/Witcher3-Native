@@ -117,7 +117,11 @@ struct ThreadCtx
 	int hostTid = 0;
 	uint64_t inHost = 0, hostCaller = 0;   // the D3D (COM) method running now and its guest caller (for the profiler)                       // the Linux thread id (the profiler signals it)                     // log this many next import calls of the thread (set when a file of interest opens)
 };
-ThreadCtx& thisThread();
+// The thread's context. The thread_local object has a constructor, so every use went through the TLS wrapper and
+// its init guard (a call); a plain pointer next to it is one TLS read, inline.
+extern thread_local ThreadCtx* tctxPtr;
+ThreadCtx& thisThreadSlow();
+inline ThreadCtx& thisThread() { ThreadCtx* p = tctxPtr; return __builtin_expect(p != nullptr, 1) ? *p : thisThreadSlow(); }
 std::vector<std::pair<int, unsigned>> threadIds();
 ThreadCtx* threadByHostTid(int tid);
 void raisePriority(const char* what);
@@ -134,8 +138,8 @@ void dumpRecentImports(ThreadCtx& t);               // logs the thread's last im
 extern std::string (*watchExtra)();                      // extra text for each watchdog line (file I/O stats)
 bool setEventHandle(uint64_t h);
 uint64_t createDirectSound(uint32_t clsidData1);               // audio64.cpp: the DirectSound object for CLSID_DirectSound(8), else 0                          // SetEvent for host code (overlapped I/O completion)
-void setLastError(uint32_t e);
-uint32_t getLastError();
+inline void setLastError(uint32_t e) { uint64_t teb = thisThread().teb; if (teb) __builtin_memcpy((void*)(uintptr_t)(teb + 0x68), &e, 4); }
+inline uint32_t getLastError() { uint64_t teb = thisThread().teb; uint32_t e = 0; if (teb) __builtin_memcpy(&e, (const void*)(uintptr_t)(teb + 0x68), 4); return e; }
 uint64_t makeTeb(uint64_t stackLow, uint64_t stackHigh, uint32_t tid);
 uint64_t newStack(size_t size, uint64_t& low);
 uint32_t newTid();

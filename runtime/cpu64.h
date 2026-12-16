@@ -62,7 +62,7 @@ struct LiftedEntry { uint64_t addr; LiftedFn fn; };
 // (a virtual call site), and a target would run another function.
 // Two entries per site: a virtual call site that alternates between two classes hits both (each slot on its own
 // is one atomic pointer, so the tear-free property holds).
-struct ICache { std::atomic<const LiftedEntry*> e{nullptr}, e2{nullptr}; };
+struct ICache { std::atomic<const LiftedEntry*> e{nullptr}, e2{nullptr}; std::atomic<uint64_t> host{0}; };
 void call_target_ic(CPU* c, uint64_t guestAddr, ICache* ic);
 #define ICALL(t_) do { static ICache ic_; uint64_t ta_ = (t_); const LiftedEntry* e_ = ic_.e.load(std::memory_order_acquire); \
 	if (e_ && e_->addr == ta_) e_->fn(c); \

@@ -300,7 +300,8 @@ bool closeHandle(uint64_t h)
 
 // ---- threads
 static thread_local ThreadCtx tctx;
-ThreadCtx& thisThread() { return tctx; }
+thread_local ThreadCtx* tctxPtr = nullptr;
+ThreadCtx& thisThreadSlow() { tctxPtr = &tctx; return tctx; }
 
 // every 10 s: each guest thread's import calls and the last import it called (hangs and slow loading show up here)
 static std::mutex thrMu;
@@ -460,8 +461,6 @@ void startWatchdog()
 static std::atomic<uint32_t> tidCounter{0x1000};
 uint32_t newTid() { return tidCounter += 4; }
 
-void setLastError(uint32_t e) { if (tctx.teb) guest::store<uint32_t>(tctx.teb + 0x68, e); }
-uint32_t getLastError() { return tctx.teb ? guest::load<uint32_t>(tctx.teb + 0x68) : 0; }
 
 uint64_t newStack(size_t size, uint64_t& low)
 {

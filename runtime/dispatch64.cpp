@@ -17,11 +17,11 @@ bool liftedModule(const std::string& name) { for (auto& m : tables()) if (m.name
 // a direct-mapped cache in front of the binary search: polymorphic call sites miss their own cache all the time
 // (the main thread spent an eighth of its work in the search). The entries are immutable, so one atomic pointer
 // per slot is enough; a slot holds whatever target hashed there last.
-static std::atomic<const LiftedEntry*> hot[1 << 16];
+static std::atomic<const LiftedEntry*> hot[1 << 18];   // megamorphic call sites: fewer collisions
 static const LiftedEntry* searchEntry(uint64_t addr);
 const LiftedEntry* liftedEntryAt(uint64_t addr)
 {
-	auto& slot = hot[((addr >> 4) ^ (addr >> 20)) & 0xffff];
+	auto& slot = hot[((addr >> 4) ^ (addr >> 22)) & 0x3ffff];
 	const LiftedEntry* e = slot.load(std::memory_order_acquire);
 	if (e && e->addr == addr) return e;
 	e = searchEntry(addr);
@@ -94,6 +94,9 @@ void call_target(CPU* c, uint64_t a)
 
 void call_target_ic(CPU* c, uint64_t a, ICache* ic)
 {
+	// a host function (a DXVK method) seen at this call site before: straight there, past the import and lifted
+	// lookups (the render thread's D3D11 calls)
+	if (a == ic->host.load(std::memory_order_relaxed) && hostcall::tryCall(c, a)) return;
 	if (auto en = imports::lookup(a)) { rt::callImport(c, en); return; }
 	if (const LiftedEntry* e = rt::liftedEntryAt(a))
 	{
@@ -104,7 +107,7 @@ void call_target_ic(CPU* c, uint64_t a, ICache* ic)
 		e->fn(c);
 		return;
 	}
-	if (hostcall::tryCall(c, a)) return;
+	if (hostcall::tryCall(c, a)) { ic->host.store(a, std::memory_order_relaxed); return; }
 	rt::fatal("indirect call to %llx: neither a lifted function nor an import (return address %llx)", (unsigned long long)a, (unsigned long long)guest::load<uint64_t>(c->r[RSP]));
 }
 
