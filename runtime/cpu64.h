@@ -82,6 +82,9 @@ inline void* host(uint64_t a) { return (void*)(uintptr_t)a; }
 // misaligned (packed structures): a plain access with a fence on the ordering side
 template <class T> inline T g_ld(uint64_t a)
 {
+#ifdef W3_TSO_RELAXED_LOADS
+	return guest::load<T>(a);   // the fast build: loads plain (stores below keep their order)
+#endif
 	if (a & (sizeof(T) - 1)) { T v = guest::load<T>(a); __atomic_thread_fence(__ATOMIC_ACQUIRE); return v; }
 	return __atomic_load_n((T*)(uintptr_t)a, __ATOMIC_ACQUIRE);
 }

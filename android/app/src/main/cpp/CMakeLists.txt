@@ -24,10 +24,11 @@ target_include_directories(main PRIVATE ${RT} ${SDL2_DIR}/include)
 # ARMv8.2 (LSE atomics for the guest's lock-prefixed instructions); native ELF TLS (Android 10+)
 # W3_TSO: shared guest memory accesses as acquire loads / release stores (LDAPR/STLR, armv8.3 RCpc): x86 code relies on
 # its strong ordering (job queues, lock-free lists, the video decoder threads); without it the game crashes at random
-# (W3_NO_TSO=1, the manual "fast memory" build: plain accesses, ordering only at the lock-prefixed instructions, as
-# box64 runs most games; for an A/B test of speed and stability)
+# (W3_NO_TSO=1, the manual "fast memory" build: loads plain, stores still release (the order a writer publishes in
+# stays), an acquire fence at PAUSE (spin-wait loops) and the lock-prefixed instructions; plain everything crashed in
+# a job worker. For an A/B test of speed and stability)
 if(W3_NO_TSO)
-  target_compile_options(main PRIVATE -O2 -fno-strict-aliasing -march=armv8.4-a -fno-emulated-tls)
+  target_compile_options(main PRIVATE -O2 -fno-strict-aliasing -march=armv8.4-a -fno-emulated-tls -DW3_TSO -DW3_TSO_RELAXED_LOADS)
 else()
   target_compile_options(main PRIVATE -O2 -fno-strict-aliasing -march=armv8.4-a -fno-emulated-tls -DW3_TSO)
 endif()

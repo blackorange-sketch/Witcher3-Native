@@ -617,8 +617,12 @@ struct Gen
 
 		if (!handled) switch (id)
 		{
-		case X86_INS_NOP: case X86_INS_PAUSE: case X86_INS_FNOP: case X86_INS_PREFETCHT0: case X86_INS_PREFETCHT1: case X86_INS_PREFETCHT2:
-		case X86_INS_PREFETCHNTA: case X86_INS_PREFETCHW: case X86_INS_PREFETCH: case X86_INS_SFENCE: case X86_INS_LFENCE: case X86_INS_WAIT: case X86_INS_FNCLEX:
+		case X86_INS_PAUSE: case X86_INS_LFENCE:
+			// a spin-wait loop: what it waits for is read after it (the fast build's relaxed loads need the order back)
+			e.line("#ifdef W3_TSO_RELAXED_LOADS\n\t__atomic_thread_fence(__ATOMIC_ACQUIRE);\n#endif");
+			break;
+		case X86_INS_NOP: case X86_INS_FNOP: case X86_INS_PREFETCHT0: case X86_INS_PREFETCHT1: case X86_INS_PREFETCHT2:
+		case X86_INS_PREFETCHNTA: case X86_INS_PREFETCHW: case X86_INS_PREFETCH: case X86_INS_SFENCE: case X86_INS_WAIT: case X86_INS_FNCLEX:
 		case X86_INS_VZEROUPPER: case X86_INS_EMMS:
 			break;
 		case X86_INS_MFENCE: e.line("__atomic_thread_fence(__ATOMIC_SEQ_CST);"); break;
