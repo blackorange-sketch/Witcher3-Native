@@ -6,7 +6,9 @@
 #include <cstdint>
 struct PaceLevel
 {
-	static constexpr int kMin = 2, kMax = 7, kWindow = 150, kSettle = 8, kForget = 40;
+	// (Witcher 3: at most one period of delay. Frames held longer pile up in the system's queue: at 58 ms it
+	// dropped 17-30% of them.)
+	static constexpr int kMin = 2, kMax = 4, kWindow = 150, kSettle = 8, kForget = 40;
 	int level = 4;
 	int frames = -kSettle, late = 0, clean = 0, window = 0;
 	double rate[kMax + 2] = {};

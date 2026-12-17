@@ -24,7 +24,7 @@ index 279cfcf1..4a971a93 100644
      // Latch latency frame ID for Reflex markers and replace it
      // with zero in order to avoid submitting any marker twice.
 diff --git a/src/dxvk/dxvk_context.cpp b/src/dxvk/dxvk_context.cpp
-index 28741ead..d2c8ca2a 100644
+index 28741ead..0c4074a6 100644
 --- a/src/dxvk/dxvk_context.cpp
 +++ b/src/dxvk/dxvk_context.cpp
 @@ -6,6 +6,13 @@
@@ -41,10 +41,10 @@ index 28741ead..d2c8ca2a 100644
  #include "dxvk_context.h"
  
  namespace dxvk {
-@@ -6564,7 +6571,120 @@ namespace dxvk {
+@@ -6356,6 +6363,57 @@ namespace dxvk {
    }
-   
-   
+ 
+ 
 +#ifdef __ANDROID__
 +  // GPU time of every render pass, like a frame capture would show it (DXVK_ANDROID_GPUPROF=1, the host's profiler):
 +  // a timestamp before and after each pass, read back a moment later, summed per kind of pass (its size and target
@@ -67,6 +67,7 @@ index 28741ead..d2c8ca2a 100644
 +      bool on = false, checked = false;
 +    };
 +    PassProfiler g_pp;
++    uint32_t g_ppCur = ~0u;   // the open pass's slot (the context runs on one thread)
 +
 +    const char* fmtName(VkFormat f) {
 +      switch (f) {
@@ -95,8 +96,15 @@ index 28741ead..d2c8ca2a 100644
 +  }
 +#endif
 +
-   void DxvkContext::renderPassUnbindFramebuffer() {
+   void DxvkContext::renderPassBindFramebuffer(
+     const DxvkFramebufferInfo&  framebufferInfo,
+           DxvkRenderPassOps&    ops) {
+@@ -6523,6 +6581,71 @@ namespace dxvk {
+     // Some hardware will not work properly if we don't trim the render area,
+     // so unconditionally use secondary command buffers on all tiler setups.
+     bool useSecondaryCmdBuffer = m_device->perfHints().preferRenderPassOps;
 +#ifdef __ANDROID__
++    // GPU pass profiler: a slot and the pass's kind now; the start stamped right before rendering begins
 +    uint32_t ppSlot = ~0u;
 +    {
 +      const AndroidPace& hooks = AndroidPace::get();
@@ -126,14 +134,14 @@ index 28741ead..d2c8ca2a 100644
 +          if (!ri.pColorAttachments[i].imageView) continue;
 +          VkFormat f = VK_FORMAT_UNDEFINED;
 +          for (uint32_t j = 0; j < MaxNumRenderTargets; j++)
-+            if (m_state.om.framebufferInfo.getColorTarget(j).view && m_state.om.framebufferInfo.getColorTarget(j).view->handle() == ri.pColorAttachments[i].imageView)
-+              f = m_state.om.framebufferInfo.getColorTarget(j).view->info().format;
++            if (framebufferInfo.getColorTarget(j).view && framebufferInfo.getColorTarget(j).view->handle() == ri.pColorAttachments[i].imageView)
++              f = framebufferInfo.getColorTarget(j).view->info().format;
 +          const char* n = fmtName(f);
 +          sig += " ";
 +          sig += n ? n : ("fmt" + std::to_string(int(f))).c_str();
 +        }
 +        if (ri.pDepthAttachment) {
-+          VkFormat f = m_state.om.framebufferInfo.getDepthTarget().view ? m_state.om.framebufferInfo.getDepthTarget().view->info().format : VK_FORMAT_UNDEFINED;
++          VkFormat f = framebufferInfo.getDepthTarget().view ? framebufferInfo.getDepthTarget().view->info().format : VK_FORMAT_UNDEFINED;
 +          const char* n = fmtName(f);
 +          sig += " +";
 +          sig += n ? n : "depth";
@@ -156,13 +164,30 @@ index 28741ead..d2c8ca2a 100644
 +        g_pp.pending.push_back({ ppSlot, id, std::chrono::steady_clock::now() });
 +      }
 +    }
-+    if (ppSlot != ~0u)
++    g_ppCur = ppSlot;
++    if (ppSlot != ~0u && !useSecondaryCmdBuffer)
++      m_cmd->cmdWriteTimestamp(DxvkCmdBuffer::ExecBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g_pp.pool, ppSlot);
++#endif
+ 
+     if (useSecondaryCmdBuffer) {
+       // Begin secondary command buffer on tiling GPUs so that subsequent
+@@ -6564,7 +6687,15 @@ namespace dxvk {
+   }
+   
+   
++
+   void DxvkContext::renderPassUnbindFramebuffer() {
++#ifdef __ANDROID__
++    // the pass's start was stamped where rendering began: here on a tiler (the secondary command buffer path),
++    // in renderPassBindFramebuffer otherwise
++    uint32_t ppSlot = std::exchange(g_ppCur, ~0u);
++    if (ppSlot != ~0u && m_flags.test(DxvkContextFlag::GpRenderPassSecondaryCmd))
 +      m_cmd->cmdWriteTimestamp(DxvkCmdBuffer::ExecBuffer, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g_pp.pool, ppSlot);
 +#endif
      if (m_flags.test(DxvkContextFlag::GpRenderPassSecondaryCmd)) {
        m_flags.clr(DxvkContextFlag::GpRenderPassSecondaryCmd);
        VkCommandBuffer cmdBuffer = m_cmd->endSecondaryCommandBuffer();
-@@ -6585,6 +6705,53 @@ namespace dxvk {
+@@ -6585,6 +6716,53 @@ namespace dxvk {
  
      // End actual rendering command
      m_cmd->cmdEndRendering(DxvkCmdBuffer::ExecBuffer);
