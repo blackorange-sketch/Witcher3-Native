@@ -82,6 +82,14 @@ public class GameActivity extends SDLActivity {
 
     // The screen's fastest mode (120 Hz on most phones; Android may keep 60 for a game it does not know): a frame rate
     // between 30 and 60 then waits less for the next refresh, and a limit of 40 lands on every third one.
+    // With FRAME PACING and a limit of 30 or 60 the screen is left alone, as in RA3 Native: no mode request, no
+    // content frame rate. Asked for 120 Hz and a 30 fps surface, the system (frame rate override) skipped refreshes
+    // of its own, and 5-12% of frames ready in time reached the screen a refresh late.
+    private boolean plainScreen() {
+        int limit = getIntent().getIntExtra("fpslimit", 0);
+        return getIntent().getBooleanExtra("pacing", true) && limit > 0 && 60 % limit == 0;
+    }
+
     private void highRefreshRate() {
         if (android.os.Build.VERSION.SDK_INT < 23) return;
         android.view.Display d = getWindowManager().getDefaultDisplay();
@@ -90,9 +98,10 @@ public class GameActivity extends SDLActivity {
             if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight() && m.getRefreshRate() > best.getRefreshRate())
                 best = m;
         android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        bestRefresh = best.getRefreshRate();
+        if (plainScreen()) return;
         lp.preferredDisplayModeId = best.getModeId();
         lp.preferredRefreshRate = best.getRefreshRate();
-        bestRefresh = best.getRefreshRate();
         getWindow().setAttributes(lp);
     }
 
@@ -127,7 +136,7 @@ public class GameActivity extends SDLActivity {
     // limit, the surface says its content rate so the system can pick a mode it divides (40 -> 120 Hz)
     private void watchRefresh() {
         final int limit = getIntent().getIntExtra("fpslimit", 0);
-        if (limit > 0 && android.os.Build.VERSION.SDK_INT >= 30 && mSurface != null) {
+        if (limit > 0 && !plainScreen() && android.os.Build.VERSION.SDK_INT >= 30 && mSurface != null) {
             try {
                 if (android.os.Build.VERSION.SDK_INT >= 31)
                     mSurface.getHolder().getSurface().setFrameRate(limit, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, android.view.Surface.CHANGE_FRAME_RATE_ALWAYS);
