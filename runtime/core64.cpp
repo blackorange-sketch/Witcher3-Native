@@ -335,7 +335,7 @@ static std::atomic<ThreadCtx*> byTid[1 << 15];
 ThreadCtx* threadByHostTid(int tid) { ThreadCtx* t = byTid[tid & 0x7fff].load(std::memory_order_relaxed); return t && t->hostTid == tid ? t : nullptr; }
 // The fast cores: every CPU but the slowest cluster (Snapdragon 8 Gen 2: cpu0-2 are the A510s). A game thread moved
 // onto a little core for a moment makes a frame late, and the frame limiter shows it as a stutter.
-static bool bigCoreMask(cpu_set_t& set)
+static bool bigCoreMask(cpu_set_t& set, cpu_set_t* prime = nullptr)
 {
 	long mx[64];
 	int n = 0;
@@ -355,6 +355,14 @@ static bool bigCoreMask(cpu_set_t& set)
 	CPU_ZERO(&set);
 	int k = 0;
 	for (int i = 0; i < n; i++) if (mx[i] > lo) { CPU_SET(i, &set); k++; }
+	if (prime)
+	{
+		// the fastest cluster (8 Gen 2: cpu7, the X3): only when the other fast cores stay enough for the rest
+		CPU_ZERO(prime);
+		int p = 0;
+		for (int i = 0; i < n; i++) if (mx[i] == hi) { CPU_SET(i, prime); p++; }
+		if (p == 0 || k - p < 3) CPU_ZERO(prime);
+	}
 	return k > 0;
 }
 // DXVK's shader compiler threads (dxvk-shader-*) on the slow cores: compiling a new shader then no longer takes a
@@ -399,25 +407,42 @@ static bool bigCoreMask(cpu_set_t& set)
 	}).detach();
 	log("DXVK shader compiler threads go to the slow cores");
 }
+// The game's main thread runs its frame alone (the logic, the world's streaming): the long frames are its. It gets
+// the fastest core to itself (8 Gen 2: the X3, ~15% faster than the A715s); every other game thread stays off it.
+static cpu_set_t coreSet, primeSet, restSet;
+static int coresOk = -1;
+static bool primeOk = false;
+static void initCores()
+{
+	static std::once_flag once;
+	std::call_once(once, [] {
+		coresOk = bigCoreMask(coreSet, &primeSet) ? 1 : 0;
+		primeOk = coresOk == 1 && CPU_COUNT(&primeSet) > 0;
+		restSet = coreSet;
+		if (primeOk) for (int i = 0; i < CPU_SETSIZE; i++) if (CPU_ISSET(i, &primeSet)) CPU_CLR(i, &restSet);
+		std::string cores, prime;
+		for (int i = 0; i < 64; i++) if (coresOk == 1 && CPU_ISSET(i, &restSet)) cores += " " + std::to_string(i);
+		for (int i = 0; i < 64; i++) if (primeOk && CPU_ISSET(i, &primeSet)) prime += " " + std::to_string(i);
+		log("game threads on the fast cores:%s%s%s", coresOk == 1 ? cores.c_str() : " (no clusters found)",
+			primeOk ? "; the main thread alone on the fastest:" : "", prime.c_str());
+	});
+}
 void placeThread()
 {
 	if (!config.bigCores) return;
-	static cpu_set_t set;
-	static int ok = -1;
-	static std::once_flag once;
-	std::call_once(once, [] {
-		ok = bigCoreMask(set) ? 1 : 0;
-		std::string cores;
-		for (int i = 0; i < 64; i++) if (ok && CPU_ISSET(i, &set)) cores += " " + std::to_string(i);
-		log("game threads on the fast cores:%s", ok ? cores.c_str() : " (no clusters found)");
-	});
-	if (ok == 1) sched_setaffinity(0, sizeof set, &set);
+	initCores();
+	if (coresOk == 1) sched_setaffinity(0, sizeof restSet, &restSet);
 }
 // the threads a frame waits for (the game's main thread, the one that presents): ahead of the rest
 void raisePriority(const char* what)
 {
 	focusTids[what[0] == 'm' ? 0 : 1].store((int)syscall(SYS_gettid));
 	int r = setpriority(PRIO_PROCESS, 0, -10);
+	if (what[0] == 'm' && config.bigCores)
+	{
+		initCores();
+		if (primeOk) sched_setaffinity(0, sizeof primeSet, &primeSet);
+	}
 	log("priority of the %s thread: %s", what, r == 0 ? "raised (-10)" : "unchanged");
 }
 void registerThread(ThreadCtx* t)
