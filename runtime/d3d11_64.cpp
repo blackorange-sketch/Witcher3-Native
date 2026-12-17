@@ -7,6 +7,15 @@
 #include <dlfcn.h>
 
 #include <mutex>
+#include <map>
+#include <thread>
+#include <chrono>
+#include <vector>
+#include <algorithm>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cstring>
 
 #ifdef W3_ADRENOTOOLS
 #include <adrenotools/driver.h>
@@ -24,6 +33,92 @@ namespace
 {
 void* dxgiLib = nullptr;
 void* d3d11Lib = nullptr;
+
+// ---- Turnip's GPU trace (Mesa u_trace, MESA_GPU_TRACES=print): every render pass, blit and dispatch with its GPU
+// start and end, stamped inside the driver where the work really runs (DXVK's own timestamps around a pass fire
+// before a tiler renders it). Written into a pipe; this thread pairs start_X / end_X, sums the time per kind and
+// logs the costliest every 20 s.
+static void gpuTraceThread(std::string path)
+{
+	int fd = open(path.c_str(), O_RDONLY);   // waits for the driver to open it
+	if (fd < 0) { log("gpu trace: %s: %s", path.c_str(), strerror(errno)); return; }
+	FILE* f = fdopen(fd, "r");
+	log("gpu trace: the driver writes it");
+	struct Stat { double ns = 0; uint64_t n = 0; };
+	std::map<std::string, Stat> stats;
+	std::map<std::string, std::pair<uint64_t, std::string>> open_;   // X -> (start, start's details)
+	auto last = std::chrono::steady_clock::now();
+	int raw = 0;
+	char* line = nullptr; size_t cap = 0;
+	while (getline(&line, &cap, f) > 0)
+	{
+		if (raw < 40) { std::string l(line); while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back(); log("gpu trace raw: %s", l.c_str()); raw++; }
+		// "<timestamp> <+delta>: <event>: <details>" (the print format): the first number, the event name after it
+		char* p = line;
+		while (*p == ' ' || *p == '\t' || *p == '[') p++;
+		char* end;
+		unsigned long long ts = strtoull(p, &end, 10);
+		if (end == p) continue;
+		char* colon = strchr(end, ':');
+		if (!colon) continue;
+		char* ev = colon + 1;
+		while (*ev == ' ') ev++;
+		char* evEnd = ev;
+		while (*evEnd && *evEnd != ':' && *evEnd != ' ' && *evEnd != '\n') evEnd++;
+		std::string name(ev, evEnd);
+		std::string details = *evEnd == ':' ? std::string(evEnd + 1) : std::string();
+		while (!details.empty() && (details.back() == '\n' || details.back() == ' ')) details.pop_back();
+		if (details.size() > 90) details.resize(90);
+		if (name.compare(0, 6, "start_") == 0) open_[name.substr(6)] = {ts, details};
+		else if (name.compare(0, 4, "end_") == 0)
+		{
+			auto it = open_.find(name.substr(4));
+			if (it != open_.end() && ts >= it->second.first)
+			{
+				std::string key = name.substr(4) + (it->second.second.empty() ? "" : ":" + it->second.second);
+				auto& st = stats[key];
+				st.ns += (double)(ts - it->second.first); st.n++;
+				open_.erase(it);
+			}
+		}
+		auto now = std::chrono::steady_clock::now();
+		if (now - last > std::chrono::seconds(20))
+		{
+			double secs = std::chrono::duration<double>(now - last).count();
+			last = now;
+			std::vector<std::pair<double, std::string>> order;
+			std::map<std::string, double> byKind;
+			for (auto& kv : stats)
+			{
+				order.push_back({kv.second.ns, kv.first});
+				byKind[kv.first.substr(0, kv.first.find(':'))] += kv.second.ns;
+			}
+			std::sort(order.rbegin(), order.rend());
+			std::string kinds;
+			for (auto& k : byKind) { char b[80]; snprintf(b, sizeof b, " %s %.0f ms/s", k.first.c_str(), k.second / 1e6 / secs); kinds += b; }
+			log("gpu trace: per second of GPU time:%s", kinds.c_str());
+			for (size_t i = 0; i < order.size() && i < 15; i++)
+			{
+				auto& st = stats[order[i].second];
+				log("gpu trace:   %6.1f ms/s %6.1f x/s %6.2f ms each  %s", st.ns / 1e6 / secs, st.n / secs, st.n ? st.ns / 1e6 / st.n : 0.0, order[i].second.c_str());
+			}
+			stats.clear();
+		}
+	}
+	log("gpu trace: the driver closed it");
+	fclose(f);
+}
+
+static void startGpuTrace()
+{
+	std::string dir = config.fastRoot.empty() ? config.dataRoot : config.fastRoot;
+	std::string path = dir + "/gputrace.fifo";
+	unlink(path.c_str());
+	if (mkfifo(path.c_str(), 0600) != 0) { log("gpu trace: mkfifo %s: %s", path.c_str(), strerror(errno)); return; }
+	setenv("MESA_GPU_TRACES", "print", 1);
+	setenv("MESA_GPU_TRACEFILE", path.c_str(), 1);
+	std::thread(gpuTraceThread, path).detach();
+}
 
 namespace pace { void done(uint64_t); int64_t take(uint64_t); void presented(uint64_t, int64_t, int64_t); void refreshCycle(int64_t); void hostLog(const char*); }
 
@@ -52,7 +147,8 @@ void loadDxvk()
 				(unsigned long long)(uintptr_t)&pace::presented, (unsigned long long)(uintptr_t)&pace::refreshCycle, (unsigned long long)(uintptr_t)&pace::hostLog);
 			setenv("DXVK_ANDROID_PACE", b, 1);
 			// with the profiler: DXVK times every render pass on the GPU (a frame capture's breakdown, in the log)
-			if (config.profile) setenv("DXVK_ANDROID_GPUPROF", "1", 1);
+			// with the profiler: Turnip's own GPU timing of its render passes (u_trace), read from a pipe
+			if (config.profile) startGpuTrace();
 		}
 		std::string dir = getenv("W3_DXVK_DIR") ? getenv("W3_DXVK_DIR") : ".";
 		dxgiLib = dlopen((dir + "/libdxvk_dxgi.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
