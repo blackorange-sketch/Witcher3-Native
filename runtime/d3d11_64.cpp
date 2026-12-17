@@ -47,15 +47,16 @@ static void gpuTraceThread(std::string path)
 	struct Stat { double ns = 0; uint64_t n = 0; };
 	std::map<std::string, Stat> stats;
 	std::map<std::string, std::pair<uint64_t, std::string>> open_;   // X -> (start, start's details)
+	std::map<std::string, int> seen;
 	auto last = std::chrono::steady_clock::now();
 	int raw = 0;
 	char* line = nullptr; size_t cap = 0;
 	while (getline(&line, &cap, f) > 0)
 	{
-		if (raw < 40) { std::string l(line); while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back(); log("gpu trace raw: %s", l.c_str()); raw++; }
-		// "<timestamp> <+delta>: <event>: <details>" (the print format): the first number, the event name after it
+		(void)raw;
+		// "<timestamp>   +<delta>: <event> key=value, key=value" (the print format)
 		char* p = line;
-		while (*p == ' ' || *p == '\t' || *p == '[') p++;
+		while (*p == ' ' || *p == '\t') p++;
 		char* end;
 		unsigned long long ts = strtoull(p, &end, 10);
 		if (end == p) continue;
@@ -64,18 +65,40 @@ static void gpuTraceThread(std::string path)
 		char* ev = colon + 1;
 		while (*ev == ' ') ev++;
 		char* evEnd = ev;
-		while (*evEnd && *evEnd != ':' && *evEnd != ' ' && *evEnd != '\n') evEnd++;
+		while (*evEnd && *evEnd != ' ' && *evEnd != '\n') evEnd++;
 		std::string name(ev, evEnd);
-		std::string details = *evEnd == ':' ? std::string(evEnd + 1) : std::string();
-		while (!details.empty() && (details.back() == '\n' || details.back() == ' ')) details.pop_back();
-		if (details.size() > 90) details.resize(90);
+		std::string full(evEnd);
+		while (!full.empty() && (full.back() == '\n' || full.back() == ' ' || full.back() == '\r')) full.pop_back();
+		// the first few of every event as the driver wrote them (what its fields are)
+		if (seen[name]++ < 2) log("gpu trace raw: %s%s", name.c_str(), full.c_str());
+		// details that tell kinds apart: without handles, counts and addresses
+		std::string details;
+		{
+			size_t i = 0;
+			while (i < full.size())
+			{
+				size_t j = full.find(',', i);
+				if (j == std::string::npos) j = full.size();
+				std::string kv = full.substr(i, j - i);
+				while (!kv.empty() && kv[0] == ' ') kv.erase(0, 1);
+				bool drop = kv.find("handle") != std::string::npos || kv.find("Count") != std::string::npos || kv.find("count") != std::string::npos ||
+					kv.find("Flags") != std::string::npos || kv.find("appName") != std::string::npos || kv.find("engineName") != std::string::npos ||
+					kv.find("hash") != std::string::npos || kv.find("Bandwidth") != std::string::npos || kv.find("_at_draw") != std::string::npos;
+				if (!drop && !kv.empty()) { if (!details.empty()) details += ", "; details += kv; }
+				i = j + 1;
+			}
+			if (details.size() > 110) details.resize(110);
+		}
 		if (name.compare(0, 6, "start_") == 0) open_[name.substr(6)] = {ts, details};
 		else if (name.compare(0, 4, "end_") == 0)
 		{
 			auto it = open_.find(name.substr(4));
 			if (it != open_.end() && ts >= it->second.first)
 			{
-				std::string key = name.substr(4) + (it->second.second.empty() ? "" : ":" + it->second.second);
+				// the pass's kind: its start's details and its end's (the end tells why it ran as it did)
+				std::string both = it->second.second;
+				if (!details.empty()) both += (both.empty() ? "" : " | ") + details;
+				std::string key = name.substr(4) + (both.empty() ? "" : ": " + both);
 				auto& st = stats[key];
 				st.ns += (double)(ts - it->second.first); st.n++;
 				open_.erase(it);
@@ -95,7 +118,7 @@ static void gpuTraceThread(std::string path)
 			}
 			std::sort(order.rbegin(), order.rend());
 			std::string kinds;
-			for (auto& k : byKind) { char b[80]; snprintf(b, sizeof b, " %s %.0f ms/s", k.first.c_str(), k.second / 1e6 / secs); kinds += b; }
+			for (auto& k : byKind) if (k.second / 1e6 / secs >= 1.0) { char b[80]; snprintf(b, sizeof b, " %s %.0f ms/s", k.first.c_str(), k.second / 1e6 / secs); kinds += b; }
 			log("gpu trace: per second of GPU time:%s", kinds.c_str());
 			for (size_t i = 0; i < order.size() && i < 15; i++)
 			{
