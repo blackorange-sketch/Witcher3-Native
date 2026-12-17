@@ -27,6 +27,7 @@ struct Waitable : Object
 {
 	using Object::Object;
 	std::vector<std::condition_variable*> waiters;   // under waitMu
+	uint32_t setBy = 0; uint64_t setFrom = 0;          // the last thread that signalled it, and from where (profiler)
 	virtual bool ready(uint32_t tid) const = 0;
 	virtual void acquire(uint32_t tid) = 0;   // after a successful wait
 };
@@ -141,7 +142,7 @@ IMPORT(KERNEL32, SetEvent)
 {
 	auto* e = dynamic_cast<Event*>(waitable(arg(c, 0)));
 	if (!e) { ret(c, 0); return; }
-	{ std::lock_guard<std::mutex> l(waitMu); e->signaled = true; wake(e); }
+	{ std::lock_guard<std::mutex> l(waitMu); e->signaled = true; e->setBy = thisThread().tid; e->setFrom = guest::load<uint64_t>(c->r[4]); wake(e); }
 	ret(c, 1);
 }
 IMPORT(KERNEL32, ResetEvent)
@@ -182,11 +183,33 @@ IMPORT(KERNEL32, ReleaseSemaphore)
 		std::lock_guard<std::mutex> l(waitMu);
 		if (arg(c, 2)) guest::store<int32_t>(arg(c, 2), s->count);
 		s->count = std::min(s->max, s->count + (int32_t)arg(c, 1));
+		s->setBy = thisThread().tid; s->setFrom = guest::load<uint64_t>(c->r[4]);
 		wake(s);
 	}
 	ret(c, 1);
 }
-IMPORT(KERNEL32, WaitForSingleObject) { uint64_t h = arg(c, 0); ret(c, waitFor(&h, 1, false, (uint32_t)arg(c, 1))); }
+IMPORT(KERNEL32, WaitForSingleObject)
+{
+	uint64_t h = arg(c, 0);
+	// with the profiler: a long wait of the main thread (the frame waits with it) and who ended it
+	bool watch = config.profile && thisThread().tid == 4100;
+	auto t0 = watch ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
+	uint32_t r = waitFor(&h, 1, false, (uint32_t)arg(c, 1));
+	if (watch)
+	{
+		double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+		static std::atomic<int> told{0};
+		if (ms >= 40 && told.fetch_add(1) < 300)
+		{
+			Waitable* w = waitable(h);
+			uint32_t by = 0; uint64_t from = 0;
+			if (w) { std::lock_guard<std::mutex> l(waitMu); by = w->setBy; from = w->setFrom; }
+			log("long wait: main thread %.0f ms at %llx for handle %llx (%s), signalled by thread %u from %llx", ms,
+				(unsigned long long)guest::load<uint64_t>(c->r[4]), (unsigned long long)h, r == 0x102 ? "timed out" : "done", by, (unsigned long long)from);
+		}
+	}
+	ret(c, r);
+}
 IMPORT(KERNEL32, WaitForMultipleObjectsEx)
 {
 	uint32_t n = (uint32_t)arg(c, 0);

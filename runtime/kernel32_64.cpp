@@ -220,7 +220,39 @@ static uint64_t heapAlloc(uint64_t size, bool zero)
 	return (uint64_t)(uintptr_t)(p + 16);
 }
 static bool heapOwned(uint64_t p) { return p && guest::load<uint64_t>(p - 8) == 0x4845415048454150ull; }
-static void heapFree(uint64_t p) { if (heapOwned(p)) { guest::store<uint64_t>(p - 8, 0); free((void*)(uintptr_t)(p - 16)); } }
+// Freed blocks are kept a while before the host allocator gets them back (the newest 8192 blocks, up to 64 MB): the
+// game reads some objects after freeing them (after a death, reloading the save called through a freed object
+// whose memory the host allocator had already handed out again: a vtable of text). Windows' heap reuses a block
+// later; this gives the game the same grace.
+static void heapFree(uint64_t p)
+{
+	if (!heapOwned(p)) return;
+	guest::store<uint64_t>(p - 8, 0);
+	void* blk = (void*)(uintptr_t)(p - 16);
+	uint64_t size = guest::load<uint64_t>(p - 16) + 16;
+	if (size > (1u << 20)) { free(blk); return; }   // big blocks straight back
+	static std::mutex mu;
+	static void* ring[8192];
+	static uint64_t sizes[8192];
+	static uint32_t head = 0;
+	static uint64_t held = 0;
+	void* out[64]; int nout = 0;
+	{
+		std::lock_guard<std::mutex> l(mu);
+		uint32_t i = head++ & 8191;
+		if (ring[i]) { out[nout++] = ring[i]; held -= sizes[i]; }
+		ring[i] = blk; sizes[i] = size; held += size;
+		// over 64 MB held: the oldest go back
+		while (held > (64ull << 20) && nout < 64)
+		{
+			uint32_t j = head & 8191;
+			for (uint32_t k = 0; k < 8192; k++) { j = (head + k) & 8191; if (ring[j]) break; }
+			if (!ring[j]) break;
+			out[nout++] = ring[j]; held -= sizes[j]; ring[j] = nullptr;
+		}
+	}
+	for (int k = 0; k < nout; k++) free(out[k]);
+}
 static uint64_t heapSize(uint64_t p) { return heapOwned(p) ? guest::load<uint64_t>(p - 16) : ~0ull; }
 static uint64_t heapRealloc(uint64_t p, uint64_t size, bool zero)
 {
