@@ -20,6 +20,16 @@
 
 // SSE min/max select per lane: m ? a : b (m all-ones or zero per lane)
 static inline v4f vsel(v4i m, v4f a, v4f b) { return (v4f)((m & (v4i)a) | (~m & (v4i)b)); }
+// SQRTPS: one vector square root (NEON fsqrt .4s); the per-lane loop where the compiler has no such builtin
+static inline v4f vsqrt4(v4f v)
+{
+#if defined(__clang__)
+	return __builtin_elementwise_sqrt(v);
+#else
+	for (int k = 0; k < 4; k++) v[k] = __builtin_sqrtf(v[k]);
+	return v;
+#endif
+}
 
 // ---- memory helpers for SSE / x87
 static inline float ldf32(uint64_t a) { return guest::load<float>(a); }

@@ -1104,6 +1104,11 @@ struct Gen
 				e.line("{ X128 b = " + src128(op(1)) + "; " + a + " = " + r + "; }");
 				break;
 			}
+			if (id == X86_INS_SQRTPS)   // one NEON fsqrt (vsqrt4 in lifted64.h)
+			{
+				e.line("{ X128 b = " + src128(op(1)) + "; " + X(op(0)) + ".vf = vsqrt4(b.vf); }");
+				break;
+			}
 			std::string d = X(op(0)) + ".f[k]";
 			std::string r = id == X86_INS_ADDPS ? d + " + b.f[k]" : id == X86_INS_SUBPS ? d + " - b.f[k]" : id == X86_INS_MULPS ? d + " * b.f[k]" : id == X86_INS_DIVPS ? d + " / b.f[k]"
 				: id == X86_INS_MINPS ? "sse_min(" + d + ", b.f[k])" : id == X86_INS_MAXPS ? "sse_max(" + d + ", b.f[k])" : id == X86_INS_SQRTPS ? "sqrtf(b.f[k])"
@@ -1112,8 +1117,8 @@ struct Gen
 			break;
 		}
 		case X86_INS_HADDPS:
-			e.line("{ X128 a = " + X(op(0)) + ", b = " + src128(op(1)) + "; " + X(op(0)) + ".f[0] = a.f[0] + a.f[1]; " + X(op(0)) + ".f[1] = a.f[2] + a.f[3]; " +
-				X(op(0)) + ".f[2] = b.f[0] + b.f[1]; " + X(op(0)) + ".f[3] = b.f[2] + b.f[3]; }");
+			// pairwise adds: even lanes + odd lanes of a:b (NEON faddp)
+			e.line("{ X128 a = " + X(op(0)) + ", b = " + src128(op(1)) + "; " + X(op(0)) + ".vf = __builtin_shufflevector(a.vf, b.vf, 0, 2, 4, 6) + __builtin_shufflevector(a.vf, b.vf, 1, 3, 5, 7); }");
 			break;
 		// ---- SSE2: double precision arithmetic
 		case X86_INS_ADDSD: case X86_INS_SUBSD: case X86_INS_MULSD: case X86_INS_DIVSD: case X86_INS_MINSD: case X86_INS_MAXSD: case X86_INS_SQRTSD:
@@ -1177,7 +1182,7 @@ struct Gen
 		case X86_INS_CVTPS2PD: e.line("{ X128 s; s.q[0] = " + src64(op(1)) + "; " + X(op(0)) + ".d[0] = (double)s.f[0]; " + X(op(0)) + ".d[1] = (double)s.f[1]; }"); break;
 		case X86_INS_CVTDQ2PD: e.line("{ X128 s; s.q[0] = " + src64(op(1)) + "; " + X(op(0)) + ".d[0] = (double)s.i[0]; " + X(op(0)) + ".d[1] = (double)s.i[1]; }"); break;
 		case X86_INS_CVTPD2PS: e.line("{ X128 s = " + src128(op(1)) + "; " + X(op(0)) + ".f[0] = (float)s.d[0]; " + X(op(0)) + ".f[1] = (float)s.d[1]; " + X(op(0)) + ".q[1] = 0; }"); break;
-		case X86_INS_CVTDQ2PS: e.line("{ X128 s = " + src128(op(1)) + "; for (int k = 0; k < 4; k++) " + X(op(0)) + ".f[k] = (float)s.i[k]; }"); break;
+		case X86_INS_CVTDQ2PS: e.line("{ X128 s = " + src128(op(1)) + "; " + X(op(0)) + ".vf = __builtin_convertvector(s.vi, v4f); }"); break;
 		case X86_INS_CVTTPS2DQ: case X86_INS_CVTPS2DQ:
 			e.line("{ X128 s = " + src128(op(1)) + "; for (int k = 0; k < 4; k++) " + X(op(0)) + ".i[k] = " + (id == X86_INS_CVTTPS2DQ ? "CVTT32" : "CVT32") + "(s.f[k]); }");
 			break;
