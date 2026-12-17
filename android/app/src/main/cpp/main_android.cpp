@@ -132,7 +132,17 @@ extern "C" int SDL_main(int argc, char** argv)
 	// (argv[13], the FPS counter, is drawn by the Java side: DXVK's HUD never showed on this surface and only cost GPU time)
 	// DXVK: relaxed barriers when chosen. (Its shader compiler threads stay as many and where DXVK puts them: fewer of
 	// them, or on the slow cores, made the frames that wait for a new shader 0.5-3 s long.)
-	if (argc > 14 && argv[14][0] == '1') setenv("DXVK_CONFIG", "d3d11.relaxedBarriers = True", 1);
+	// TEXTURE DETAIL (argv[21]): every sampler reads smaller mip levels (LOD bias) and filters without anisotropy:
+	// less memory traffic for a GPU that is the limit (Adreno: bandwidth), a slightly softer picture
+	{
+		std::string cfg;
+		if (argc > 14 && argv[14][0] == '1') cfg += "d3d11.relaxedBarriers = True;";
+		int tex = argc > 21 ? atoi(argv[21]) : 0;
+		if (tex == 1) cfg += "d3d11.samplerLodBias = 0.5;d3d11.clampNegativeLodBias = True;d3d11.samplerAnisotropy = 0;";
+		if (tex >= 2) cfg += "d3d11.samplerLodBias = 1.0;d3d11.clampNegativeLodBias = True;d3d11.samplerAnisotropy = 0;";
+		if (!cfg.empty()) setenv("DXVK_CONFIG", cfg.c_str(), 1);
+		rt::log("texture detail: %s", tex == 0 ? "high (as the game sets it)" : tex == 1 ? "medium (LOD bias 0.5, no anisotropy)" : "low (LOD bias 1.0, no anisotropy)");
+	}
 	if (argc > 15) rt::config.quality = atoi(argv[15]);
 	if (argc > 18) rt::config.fpsLimit = atoi(argv[18]);
 	if (argc > 19) rt::config.bigCores = argv[19][0] != '0';

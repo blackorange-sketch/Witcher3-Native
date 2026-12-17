@@ -315,6 +315,10 @@ void startProfiler()
 				if (gn) snprintf(g, sizeof g, "GPU busy %ld%%, clock %ld of %ld MHz, %ld C", gb / gn, gmn ? gm / gmn : -1, maxMhz.load(), gtn ? gt / gtn : -1);
 				log("profile: %.1f fps, %zu samples, %s; frames late %llu (very late %llu), longest %.0f ms", (frames1 - frames0) / secs, n, g,
 					(unsigned long long)framesLate.exchange(0), (unsigned long long)framesVeryLate.exchange(0), frameMaxNs.exchange(0) / 1e6);
+				// the game's file reads (all threads; the main thread's share is what a frame waits for)
+				uint64_t rc = readCount.exchange(0), rb = readBytes.exchange(0), rn = readNs.exchange(0), rm = readMaxNs.exchange(0), rmain = readMainNs.exchange(0);
+				log("profile: file reads %llu, %.1f MB, %.0f ms in all (%.1f MB/s while reading), longest %.1f ms; on the main thread %.0f ms",
+					(unsigned long long)rc, rb / 1048576.0, rn / 1e6, rn ? rb / 1048576.0 / (rn / 1e9) : 0.0, rm / 1e6, rmain / 1e6);
 			}
 			auto top = [&](const std::map<std::string, unsigned>& m, size_t k) {
 				std::vector<std::pair<unsigned, std::string>> v;

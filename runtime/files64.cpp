@@ -11,6 +11,8 @@
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include <map>
 #include <mutex>
@@ -158,7 +160,26 @@ IMPORT(KERNEL32, CreateFileA) { openFile(c, ptr<const char>(arg(c, 0)), (uint32_
 // ReadFile/WriteFile. With an OVERLAPPED the offset comes from it and the I/O completes at once:
 // Internal = status, InternalHigh = bytes, hEvent signalled (the game's streaming waits on that event).
 // whole transfers: a FUSE-backed storage (Android /storage/emulated) may return less than asked before the end of file
+
+
+static ssize_t fullIoRaw(int fd, void* buf, size_t len, bool write, int64_t off);
 static ssize_t fullIo(int fd, void* buf, size_t len, bool write, int64_t off)
+{
+	if (write) return fullIoRaw(fd, buf, len, write, off);
+	timespec a, b;
+	clock_gettime(CLOCK_MONOTONIC, &a);
+	ssize_t r = fullIoRaw(fd, buf, len, write, off);
+	clock_gettime(CLOCK_MONOTONIC, &b);
+	uint64_t ns = (uint64_t)(b.tv_sec - a.tv_sec) * 1000000000ull + (uint64_t)(b.tv_nsec - a.tv_nsec);
+	readCount.fetch_add(1, std::memory_order_relaxed);
+	if (r > 0) readBytes.fetch_add((uint64_t)r, std::memory_order_relaxed);
+	readNs.fetch_add(ns, std::memory_order_relaxed);
+	if (focusTids[0].load(std::memory_order_relaxed) == (int)syscall(SYS_gettid)) readMainNs.fetch_add(ns, std::memory_order_relaxed);
+	uint64_t m = readMaxNs.load(std::memory_order_relaxed);
+	while (ns > m && !readMaxNs.compare_exchange_weak(m, ns, std::memory_order_relaxed)) {}
+	return r;
+}
+static ssize_t fullIoRaw(int fd, void* buf, size_t len, bool write, int64_t off)
 {
 	size_t done = 0;
 	while (done < len)

@@ -309,6 +309,7 @@ static std::vector<ThreadCtx*> threads;
 std::string (*watchExtra)() = nullptr;
 std::atomic<uint64_t> refreshNs{0}, lastVsyncNs{0};
 std::atomic<uint64_t> frameMaxNs{0}, framesLate{0}, framesVeryLate{0};
+std::atomic<uint64_t> readCount{0}, readBytes{0}, readNs{0}, readMaxNs{0}, readMainNs{0};
 static std::mutex vtMu;
 static std::map<uint64_t, std::string> methodNames;   // host method address -> "ctx.Map"
 void nameVtable(uint64_t obj, const char* prefix, const char* const* names, size_t n)

@@ -226,6 +226,10 @@ public class LauncherActivity extends Activity {
                 d -> setGpuMode((prefs.getInt("gpumode", 0) + d + GPU_MODES.length) % GPU_MODES.length),
                 () -> pickFrom("TURNIP MODE", java.util.Arrays.asList(GPU_MODES), prefs.getInt("gpumode", 0), i -> { setGpuMode(i); bump(gpuModeValue); }));
         setGpuMode(prefs.getInt("gpumode", 0));
+        texValue = chooserRow(pg, "TEXTURE DETAIL", "Lower: the GPU reads smaller versions of the textures (less memory traffic, cooler), the picture a little softer",
+                d -> setTex((prefs.getInt("texdetail", 0) + d + TEX.length) % TEX.length),
+                () -> pickFrom("TEXTURE DETAIL", java.util.Arrays.asList(TEX), prefs.getInt("texdetail", 0), i -> { setTex(i); bump(texValue); }));
+        setTex(prefs.getInt("texdetail", 0));
         LinearLayout drvRow = optionRow(pg, "VULKAN DRIVER  (TURNIP REQUIRED)", "Turnip from <game folder>/w3native/driver (.zip or .so): the phone's own driver lacks what the game needs");
         driverValue = label("", 11, GOLD, condensedBold, 0.05f);
         driverValue.setMaxWidth(dp(120));
@@ -573,6 +577,9 @@ public class LauncherActivity extends Activity {
     void setFps(int i) { prefs.edit().putInt("fpslimit", FPS[i]).apply(); fpsValue.setText(FPS[i] == 0 ? "OFF" : FPS[i] + " FPS"); }
 
     static final String[] GPU_MODES = { "AUTO", "GMEM", "SYSMEM" };
+    static final String[] TEX = { "HIGH", "MEDIUM", "LOW" };
+    TextView texValue;
+    void setTex(int i) { prefs.edit().putInt("texdetail", i).apply(); texValue.setText(TEX[Math.max(0, Math.min(2, i))]); }
     TextView gpuModeValue;
     void setGpuMode(int i) { prefs.edit().putInt("gpumode", i).apply(); gpuModeValue.setText(GPU_MODES[Math.max(0, Math.min(2, i))]); }
 
@@ -842,6 +849,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("relaxed", prefs.getBoolean("relaxed", true));
         i.putExtra("quality", prefs.getInt("quality", 0));
         i.putExtra("gpumode", prefs.getInt("gpumode", 0));
+        i.putExtra("texdetail", prefs.getInt("texdetail", 0));
         i.putExtra("scaler", prefs.getBoolean("scaler", true));
         i.putExtra("fpslimit", prefs.getInt("fpslimit", 0));
         i.putExtra("bigcores", prefs.getBoolean("bigcores", true));
