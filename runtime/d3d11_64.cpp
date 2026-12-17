@@ -25,7 +25,7 @@ namespace
 void* dxgiLib = nullptr;
 void* d3d11Lib = nullptr;
 
-namespace pace { void done(uint64_t); int64_t take(uint64_t); void presented(uint64_t, int64_t, int64_t); void refreshCycle(int64_t); }
+namespace pace { void done(uint64_t); int64_t take(uint64_t); void presented(uint64_t, int64_t, int64_t); void refreshCycle(int64_t); void hostLog(const char*); }
 
 void loadDxvk()
 {
@@ -47,10 +47,12 @@ void loadDxvk()
 #endif
 		// frame pacing: DXVK calls these (util_android_pace.h in the DXVK patch)
 		{
-			char b[128];
-			snprintf(b, sizeof b, "%llx,%llx,%llx,%llx", (unsigned long long)(uintptr_t)&pace::done, (unsigned long long)(uintptr_t)&pace::take,
-				(unsigned long long)(uintptr_t)&pace::presented, (unsigned long long)(uintptr_t)&pace::refreshCycle);
+			char b[160];
+			snprintf(b, sizeof b, "%llx,%llx,%llx,%llx,%llx", (unsigned long long)(uintptr_t)&pace::done, (unsigned long long)(uintptr_t)&pace::take,
+				(unsigned long long)(uintptr_t)&pace::presented, (unsigned long long)(uintptr_t)&pace::refreshCycle, (unsigned long long)(uintptr_t)&pace::hostLog);
 			setenv("DXVK_ANDROID_PACE", b, 1);
+			// with the profiler: DXVK times every render pass on the GPU (a frame capture's breakdown, in the log)
+			if (config.profile) setenv("DXVK_ANDROID_GPUPROF", "1", 1);
 		}
 		std::string dir = getenv("W3_DXVK_DIR") ? getenv("W3_DXVK_DIR") : ".";
 		dxgiLib = dlopen((dir + "/libdxvk_dxgi.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
@@ -177,6 +179,7 @@ void presented(uint64_t id, int64_t actual, int64_t earliest)
 		missed = stalls = gaps = evenGaps = asked = taken = 0; sumGap = worstGap = sumDelay = sumShown = shownN = 0;
 	}
 }
+void hostLog(const char* line) { log("%s", line); }
 void refreshCycle(int64_t ns)
 {
 	std::lock_guard<std::mutex> l(mu);
