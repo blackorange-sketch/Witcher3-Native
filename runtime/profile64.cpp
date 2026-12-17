@@ -72,6 +72,7 @@ std::string name(uint64_t pc);
 // thread, how much of it was work, at what, and where it waited.
 std::mutex hitchMu;
 std::vector<std::pair<uint64_t, uint64_t>> hitches;
+int hitchBudget = 4;   // explained hitches left until the next profile report (hitchMu)
 void explainHitches()
 {
 	std::vector<std::pair<uint64_t, uint64_t>> hs;
@@ -182,8 +183,9 @@ namespace rt
 std::atomic<int> focusTids[2];
 void noteHitch(uint64_t from, uint64_t to)
 {
+	// the long ones explained, a few per report (the profile line counts them all)
 	std::lock_guard<std::mutex> l(hitchMu);
-	if (hitches.size() < 8) hitches.push_back({from, to});
+	if (to - from >= 120000000ull && hitchBudget > 0 && hitches.size() < 4) { hitches.push_back({from, to}); hitchBudget--; }
 }
 void startProfiler()
 {
@@ -329,12 +331,14 @@ void startProfiler()
 			};
 			unsigned busyAll = 0;
 			for (auto& e : overall) if (!idle(e.first)) busyAll += e.second;
-			for (auto& e : top(overall, 25))
+			{ std::lock_guard<std::mutex> l(hitchMu); hitchBudget = 4; }
+			int lib = 0;
+			for (auto& e : top(overall, 10))
 			{
 				log("profile:   %5.1f%% of the work  %s", 100.0 * e.first / std::max(busyAll, 1u), e.second.c_str());
 				// a library bucket (no symbol): its hottest exact offsets, to resolve against the unstripped library
 				auto x = exact.find(e.second);
-				if (x != exact.end() && e.first * 100 >= busyAll)
+				if (x != exact.end() && e.first * 50 >= busyAll && lib++ < 3)
 				{
 					std::vector<std::pair<unsigned, uint64_t>> v;
 					for (auto& o : x->second) v.push_back({o.second, o.first});
@@ -352,9 +356,14 @@ void startProfiler()
 				order.push_back({(double)busy / threadTotal[pt.first], pt.first});
 			}
 			std::sort(order.rbegin(), order.rend());
+			int shown = 0;
+			auto tid0 = [](int t) { return t == rt::focusTids[0].load() || t == rt::focusTids[1].load(); };
 			for (auto& o : order)
 			{
-				if (o.first < 0.03) continue;
+				// the frame's threads always, the others when they work (10%+), at most 8 lines
+				bool focusT = tid0(o.second);
+				if (!focusT && (o.first < 0.10 || shown >= 8)) continue;
+				shown++;
 				int tid = o.second;
 				char comm[32] = "?";
 				char path[64];
@@ -374,8 +383,8 @@ void startProfiler()
 					for (size_t j = 0; j < v.size() && j < k; j++) { char b[200]; snprintf(b, sizeof b, " %s %.0f%%;", v[j].second.c_str(), 100.0 * v[j].first / threadTotal[tid]); r += b; }
 					return r;
 				};
-				if (waitsOf.count(tid)) log("profile:     waits:%s", list(waitsOf[tid], 5).c_str());
-				if (d3dOf.count(tid)) log("profile:     in d3d:%s", list(d3dOf[tid], 6).c_str());
+				if (focusT && waitsOf.count(tid)) log("profile:     waits:%s", list(waitsOf[tid], 4).c_str());
+				if (focusT && d3dOf.count(tid)) log("profile:     in d3d:%s", list(d3dOf[tid], 5).c_str());
 			}
 			frames0 = frames1;
 			t0 = t1;

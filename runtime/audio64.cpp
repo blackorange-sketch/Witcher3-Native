@@ -105,7 +105,7 @@ void mix(float* out, int frames)
 		for (Buffer* b : buffers) np += !b->primary && b->playing;
 		playingMax = std::max(playingMax, np);
 	}
-	if (++calls % 1000 == 0) { log("audio: %d buffers playing, peak %.3f", playingMax, peakMax); peakMax = 0; playingMax = 0; }
+	if (++calls % 1000 == 0) { peakMax = 0; playingMax = 0; }
 	for (uint64_t h : signal) setEventHandle(h);
 }
 

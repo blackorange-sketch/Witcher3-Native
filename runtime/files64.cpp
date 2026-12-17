@@ -123,7 +123,8 @@ void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp, ui
 	if (fd < 0)
 	{
 		setLastError(errno == ENOENT ? (disp == 3 || disp == 5 ? 2 : 3) : errno == EEXIST ? 80 : 5);
-		log("CreateFile %s (%s): failed", win.c_str(), hp.c_str());
+		static std::atomic<int> failed{0};   // the game probes for many optional files: the first ones only
+		if (failed.fetch_add(1) < 25) log("CreateFile %s (%s): failed", win.c_str(), hp.c_str());
 		ret(c, ~0ull);
 		return;
 	}
@@ -134,7 +135,7 @@ void openFile(CPU* c, const std::string& win, uint32_t access, uint32_t disp, ui
 	static const char* traceOpen = getenv("W3_TRACE_OPEN");   // dev: log the imports after opening a matching file
 	if (traceOpen && hp.find(traceOpen) != std::string::npos) thisThread().traceLeft = 80;
 	bool lang = hp.find(".w3strings") != std::string::npos || hp.find(".w3speech") != std::string::npos;
-	if (n < 300 || n % 200 == 0 || lang) log("open #%llu %s (from %llx)", (unsigned long long)n, win.c_str(), (unsigned long long)thisThread().lastCaller);   // start-up progress
+	if (n < 40 || lang) log("open #%llu %s (from %llx)", (unsigned long long)n, win.c_str(), (unsigned long long)thisThread().lastCaller);   // start-up progress
 	setLastError(existed && (disp == 2 || disp == 4) ? 183 : 0);
 	ret(c, newHandle(f));
 }
@@ -209,7 +210,7 @@ static void fileIo(CPU* c, bool write)
 		if (!write && f->path.find("w3strings") != std::string::npos)
 		{
 			static std::atomic<int> k{0};
-			if (k++ < 40) log("ReadFile (overlapped) %s: %zu asked at %llu, %zd read", f->path.c_str(), len, (unsigned long long)off, n);
+			if (k++ < 3) log("ReadFile (overlapped) %s: %zu asked at %llu, %zd read", f->path.c_str(), len, (unsigned long long)off, n);
 		}
 		if (n >= 0 && !f->overlapped) lseek(f->fd, (off_t)(off + n), SEEK_SET);
 		bool eof = !write && n == 0 && len > 0;
@@ -227,7 +228,7 @@ static void fileIo(CPU* c, bool write)
 	if (!write && f->path.find("w3strings") != std::string::npos)
 	{
 		static std::atomic<int> k{0};
-		if (k++ < 40) log("ReadFile %s: %zu asked, %zd read, at %lld", f->path.c_str(), len, n, (long long)lseek(f->fd, 0, SEEK_CUR));
+		if (k++ < 3) log("ReadFile %s: %zu asked, %zd read, at %lld", f->path.c_str(), len, n, (long long)lseek(f->fd, 0, SEEK_CUR));
 	}
 	if (arg(c, 3)) guest::store<uint32_t>(arg(c, 3), n > 0 ? (uint32_t)n : 0);
 	if (n < 0) setLastError(write ? 29 : 30);
@@ -455,7 +456,7 @@ IMPORT(KERNEL32, FindFirstFileExW)
 		if (winMatch(f->pattern, lower(n))) f->names.push_back(n);
 	uint64_t n;
 	{ std::lock_guard<std::mutex> l(io.mu); n = io.finds++; io.lastFind = win; io.findUs += nowUs() - t0; }
-	if (n < 200 || n % 1000 == 0) log("find #%llu %s -> %zu", (unsigned long long)n, win.c_str(), f->names.size());
+	if (n < 15) log("find #%llu %s -> %zu", (unsigned long long)n, win.c_str(), f->names.size());
 	if (f->names.empty()) { delete f; setLastError(2); ret(c, ~0ull); return; }
 	fillFind(arg(c, 2), f->dir, f->names[0]);
 	f->next = 1;

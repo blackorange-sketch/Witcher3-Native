@@ -200,7 +200,7 @@ void present(CPU* c, uint64_t addr)
 			if (k < 1) k = 1;
 			period = k * refresh;
 			static uint64_t told = 0;
-			if (told != period) { told = period; log("frame limit: %.1f fps (every %llu refreshes of %.1f Hz)", 1e9 / period, (unsigned long long)k, 1e9 / refresh); }
+			if (told == 0 || std::llabs((int64_t)told - (int64_t)period) > 200000) { told = period; log("frame limit: %.1f fps (every %llu refreshes of %.1f Hz)", 1e9 / period, (unsigned long long)k, 1e9 / refresh); }
 		}
 		// with the screen's vsync known and the limit dividing its rate (40 on 120 Hz): frames every N refreshes,
 		// handed over half a refresh after a vsync, so a little lateness never moves one to another refresh

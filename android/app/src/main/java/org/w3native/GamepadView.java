@@ -147,8 +147,36 @@ public class GamepadView extends View {
         buttons = 0;
         for (Btn b : held.values()) buttons |= b.mask;
         send();
-        invalidate();
+        requestRedraw();
         return true;
+    }
+
+    // The overlay is a full-screen window over the game: each redraw is GPU work and a new full-screen buffer for the
+    // compositor, which then missed refreshes (frames shown late). Redrawn only for a change you can see: a button at
+    // once (at most every 33 ms), the sticks' knobs at most every 100 ms and only when they moved.
+    private int drawnButtons = -1;
+    private float drawnKnobs = Float.NaN;
+    private long lastKnobDraw;
+    private boolean redrawPending;
+
+    private float knobs() { return ls.kx + ls.ky * 3 + rs.kx * 7 + rs.ky * 13 + (ls.pointer >= 0 ? 1e6f : 0) + (rs.pointer >= 0 ? 2e6f : 0); }
+
+    private void requestRedraw() {
+        if (redrawPending) return;
+        boolean buttonsChanged = buttons != drawnButtons;
+        float k = knobs();
+        boolean knobsMoved = Float.isNaN(drawnKnobs) || Math.abs(k - drawnKnobs) > 0.02f * getHeight();
+        if (!buttonsChanged && !knobsMoved) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        long wait = buttonsChanged ? 0 : Math.max(0, 100 - (now - lastKnobDraw));
+        redrawPending = true;
+        postDelayed(() -> {
+            redrawPending = false;
+            drawnButtons = buttons;
+            drawnKnobs = knobs();
+            lastKnobDraw = android.os.SystemClock.uptimeMillis();
+            invalidate();
+        }, wait);
     }
 
     private void send() {

@@ -41,8 +41,15 @@ public class GameActivity extends SDLActivity {
             fps.setTypeface(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD));
             fps.setShadowLayer(4, 0, 1, 0xff000000);
             fps.setPadding(0, 8, 0, 0);
-            android.widget.FrameLayout.LayoutParams flp = new android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL);
-            addContentView(fps, flp);
+            // in a small window of its own: a change of the text redraws that small buffer, not the full-screen
+            // window over the game (whose redraws on the GPU made the compositor miss refreshes: frames shown late)
+            final android.widget.PopupWindow pw = new android.widget.PopupWindow(fps, -2, -2, false);
+            pw.setTouchable(false);
+            pw.setClippingEnabled(false);
+            getWindow().getDecorView().post(() -> {
+                try { pw.showAtLocation(getWindow().getDecorView(), android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL, 0, 0); }
+                catch (Throwable ignored) {}
+            });
             final android.os.Handler fh = new android.os.Handler(android.os.Looper.getMainLooper());
             fh.post(new Runnable() {
                 long lastFrames = -1, lastTime;
