@@ -69,7 +69,8 @@ static uint64_t nowNs() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return
 // (DXVK, util_android_pace.h) every frame asks for its time on the screen, a fixed delay after it was handed over,
 // half a refresh before a refresh: the screen then shows frames exactly one period apart whatever the GPU did.
 // The delay adapts (pacelevel.h): the late frames are counted at each delay and the best one kept.
-std::atomic<int64_t> pacePeriod{0};   // the limiter's period while pacing (0: off)
+std::atomic<int64_t> pacePeriod{0};   // the limiter's period (0: no frame limit)
+std::atomic<bool> paceOn{false};      // FRAME PACING: frames ask for their time (off: measured only)
 namespace pace
 {
 std::atomic<int64_t> refreshReal{0};   // the screen's refresh as display timing reports it
@@ -80,7 +81,7 @@ int64_t doneAt[32];
 uint64_t doneId[32];
 int64_t lastWant = 0, refresh = 0, phase = 0, lastActual = 0, lastActualWant = 0;
 PaceLevel level;
-uint64_t shown = 0, missed = 0, stalls = 0, gaps = 0, evenGaps = 0, asked = 0, taken = 0;
+uint64_t presents = 0, shown = 0, missed = 0, stalls = 0, gaps = 0, evenGaps = 0, asked = 0, taken = 0;
 int64_t sumGap = 0, worstGap = 0, sumDelay = 0, sumShown = 0, shownN = 0;
 // the late frames: was the frame ready by the time it asked for (earliest <= want: the screen's side missed it,
 // a compositor late on the GPU) or not (the game's GPU work was not done)
@@ -97,8 +98,16 @@ int64_t take(uint64_t id)
 	int64_t P = pacePeriod.load(std::memory_order_relaxed);
 	std::lock_guard<std::mutex> l(mu);
 	static bool told = false;
-	if (!told) { told = true; log("pacing: the screen takes each frame's time (VK_GOOGLE_display_timing)%s", P ? "" : "; off until a frame limit is on"); }
+	if (!told) { told = true; log("pacing: %s", paceOn.load() ? "the screen takes each frame's time (VK_GOOGLE_display_timing)" : "off, the screen's times only measured"); }
 	if (!P || doneId[id % 32] != id) { lastWant = 0; return 0; }
+	presents++;
+	if (!paceOn.load(std::memory_order_relaxed))
+	{
+		// measured only: the frame shows as soon as it is ready; "want" is when it was handed over
+		pend[(uint32_t)id % 32] = {(uint32_t)id, doneAt[id % 32], doneAt[id % 32]};
+		lastWant = 0;
+		return 0;
+	}
 	int64_t t = doneAt[id % 32], want = t + P * level.level / 4;
 	if (lastWant)
 	{
@@ -141,6 +150,7 @@ void presented(uint64_t id, int64_t actual, int64_t earliest)
 			if (std::llabs(g - P) < 2000000) evenGaps++;
 		}
 		int64_t a = p.want - lastActualWant;
+		if (!paceOn.load(std::memory_order_relaxed)) a = P;   // measured only: every gap over a period and a half is late
 		if (std::llabs(a - P) < R / 2 && g > P + R / 2 && g <= P + 2 * R)
 		{
 			missed++; late = true;
@@ -156,6 +166,8 @@ void presented(uint64_t id, int64_t actual, int64_t earliest)
 		std::string lv;
 		for (int i = PaceLevel::kMin; i <= PaceLevel::kMax; i++)
 			if (level.seen[i]) { char b[40]; snprintf(b, sizeof b, " %.0f ms %.1f%%", P * i / 4e6, 100.0 * level.rate[i]); lv += b; }
+		log("pacing: %llu frames presented, 900 shown (%lld dropped by the system)", (unsigned long long)presents, (long long)presents - 900);
+		presents = 0;
 		log("pacing: %llu of 900 frames late, %llu stalls of the game; %.0f%% of the gaps within 2 ms of %.1f ms (average %.2f, longest %.1f); asked %.1f ms after handing over (%llu of %llu in time), on the screen after %.1f ms; delay now %.0f ms, late by delay:%s",
 			(unsigned long long)missed, (unsigned long long)stalls, gaps ? 100.0 * evenGaps / gaps : 0.0, P / 1e6, gaps ? sumGap / 1e6 / gaps : 0.0, worstGap / 1e6,
 			taken ? sumDelay / 1e6 / taken : 0.0, (unsigned long long)asked, (unsigned long long)taken, shownN ? sumShown / 1e6 / shownN : 0.0, P * level.level / 4e6, lv.c_str());
@@ -218,7 +230,8 @@ void present(CPU* c, uint64_t addr)
 			if (next > vsync) next -= phase;
 			if (next <= now) next += refresh;
 		}
-		pacePeriod.store(config.framePacing ? (int64_t)period : 0, std::memory_order_relaxed);
+		pacePeriod.store((int64_t)period, std::memory_order_relaxed);
+		paceOn.store(config.framePacing, std::memory_order_relaxed);
 		timespec ts{(time_t)(next / 1000000000ull), (long)(next % 1000000000ull)};
 		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr) == EINTR) {}
 		next += period;
