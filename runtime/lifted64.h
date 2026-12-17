@@ -20,11 +20,14 @@
 
 // SSE min/max select per lane: m ? a : b (m all-ones or zero per lane)
 static inline v4f vsel(v4i m, v4f a, v4f b) { return (v4f)((m & (v4i)a) | (~m & (v4i)b)); }
+#if defined(__aarch64__) && defined(__clang__)
+#include <arm_neon.h>
+#endif
 // SQRTPS: one vector square root (NEON fsqrt .4s); the per-lane loop where the compiler has no such builtin
 static inline v4f vsqrt4(v4f v)
 {
-#if defined(__clang__)
-	return __builtin_elementwise_sqrt(v);
+#if defined(__aarch64__) && defined(__clang__)
+	return (v4f)vsqrtq_f32((float32x4_t)v);
 #else
 	for (int k = 0; k < 4; k++) v[k] = __builtin_sqrtf(v[k]);
 	return v;
