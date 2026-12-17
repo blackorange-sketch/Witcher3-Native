@@ -576,12 +576,12 @@ public class LauncherActivity extends Activity {
     int fpsIndex() { int v = prefs.getInt("fpslimit", 0); for (int i = 0; i < FPS.length; i++) if (FPS[i] == v) return i; return 0; }
     void setFps(int i) { prefs.edit().putInt("fpslimit", FPS[i]).apply(); fpsValue.setText(FPS[i] == 0 ? "OFF" : FPS[i] + " FPS"); }
 
-    static final String[] GPU_MODES = { "AUTO", "GMEM", "SYSMEM" };
+    static final String[] GPU_MODES = { "AUTO", "GMEM", "SYSMEM", "MEASURED" };
     static final String[] TEX = { "HIGH", "MEDIUM", "LOW" };
     TextView texValue;
     void setTex(int i) { prefs.edit().putInt("texdetail", i).apply(); texValue.setText(TEX[Math.max(0, Math.min(2, i))]); }
     TextView gpuModeValue;
-    void setGpuMode(int i) { prefs.edit().putInt("gpumode", i).apply(); gpuModeValue.setText(GPU_MODES[Math.max(0, Math.min(2, i))]); }
+    void setGpuMode(int i) { prefs.edit().putInt("gpumode", i).apply(); gpuModeValue.setText(GPU_MODES[Math.max(0, Math.min(GPU_MODES.length - 1, i))]); }
 
     static final String[] QUALITY = { "AS IN GAME", "MINIMUM", "LOW", "MEDIUM", "MOBILE (LOWEST)" };
     TextView qualityValue;

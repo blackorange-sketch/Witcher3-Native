@@ -154,6 +154,13 @@ extern "C" int SDL_main(int argc, char** argv)
 		int mode = argc > 16 ? atoi(argv[16]) : 0;
 		if (mode == 1) tu = "gmem";
 		else if (mode == 2) tu = "sysmem";
+		else if (mode == 3)
+		{
+			// MEASURED: the driver tries both ways for each kind of pass and keeps the faster (its build defaults to
+			// prefer_sysmem, which the GPU trace showed on every pass it could have tiled)
+			setenv("TU_AUTOTUNE_ALGO", "profiled", 1);
+			rt::log("Turnip: TU_AUTOTUNE_ALGO=profiled");
+		}
 		if (argc > 17 && argv[17][0] == '1')
 		{
 			tu += tu.empty() ? "perf" : ",perf";
