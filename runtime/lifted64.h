@@ -25,15 +25,8 @@ static inline v4f vsel(v4i m, v4f a, v4f b) { return (v4f)((m & (v4i)a) | (~m & 
 #endif
 // SQRTPS: one vector square root (NEON fsqrt .4s); the per-lane loop where the compiler has no such builtin
 // the lifter's guards: an object whose vtable is not in the image (destroyed, its memory reused) is skipped
-void w3_bad_object(uint64_t obj, uint64_t vt, uint64_t at);
-static inline bool w3_object_ok(uint64_t obj, uint64_t at)
-{
-	if (!obj) return true;
-	uint64_t vt = *(const uint64_t*)(uintptr_t)obj;
-	if (vt >= 0x140000000ull && vt < 0x150000000ull) return true;
-	w3_bad_object(obj, vt, at);
-	return false;
-}
+// (the object pointer itself may be stale too, into memory no longer mapped: read through the kernel, no fault)
+bool w3_object_ok(uint64_t obj, uint64_t at);
 static inline v4f vsqrt4(v4f v)
 {
 #if defined(__aarch64__) && defined(__clang__)

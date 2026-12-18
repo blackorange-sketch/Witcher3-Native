@@ -151,8 +151,17 @@ uint64_t guestCall(CPU* c, uint64_t fn, std::initializer_list<uint64_t> args)
 }
 
 // the lifter's guards (lifted64.h): the game met one of its destroyed objects; skipped, logged the first times
-void w3_bad_object(uint64_t obj, uint64_t vt, uint64_t at)
+#include <sys/uio.h>
+bool w3_object_ok(uint64_t obj, uint64_t at)
 {
+	if (!obj) return true;
+	uint64_t vt = 0;
+	iovec local{&vt, 8}, remote{(void*)(uintptr_t)obj, 8};
+	bool readable = (obj & 7) == 0 && process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == 8;
+	if (readable && vt >= 0x140000000ull && vt < 0x150000000ull) return true;
 	static std::atomic<int> n{0};
-	if (n.fetch_add(1) < 20) rt::log("guard at %llx: object %llx has no vtable (%llx): destroyed, skipped", (unsigned long long)at, (unsigned long long)obj, (unsigned long long)vt);
+	if (n.fetch_add(1) < 20)
+		rt::log("guard at %llx: object %llx %s (%llx): destroyed, skipped", (unsigned long long)at, (unsigned long long)obj,
+			readable ? "has no vtable" : "is not readable", (unsigned long long)vt);
+	return false;
 }
