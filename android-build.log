@@ -1,0 +1,107 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.9/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+
+> Configure project :app
+Checking the license for package NDK (Side by side) 26.1.10909125 in /usr/local/lib/android/sdk/licenses
+License for package NDK (Side by side) 26.1.10909125 accepted.
+Preparing "Install NDK (Side by side) 26.1.10909125 v.26.1.10909125".
+"Install NDK (Side by side) 26.1.10909125 v.26.1.10909125" ready.
+Installing NDK (Side by side) 26.1.10909125 in /usr/local/lib/android/sdk/ndk/26.1.10909125
+"Install NDK (Side by side) 26.1.10909125 v.26.1.10909125" complete.
+"Install NDK (Side by side) 26.1.10909125 v.26.1.10909125" finished.
+
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:generateReleaseBuildConfig
+> Task :app:javaPreCompileRelease
+> Task :app:checkReleaseAarMetadata
+> Task :app:generateReleaseResValues
+> Task :app:mapReleaseSourceSetPaths
+> Task :app:generateReleaseResources
+> Task :app:packageReleaseResources
+> Task :app:mergeReleaseResources
+> Task :app:createReleaseCompatibleScreenManifests
+> Task :app:extractDeepLinksRelease
+> Task :app:parseReleaseLocalResources
+
+> Task :app:processReleaseMainManifest
+/home/runner/work/Witcher3-Native/Witcher3-Native/android/app/src/main/AndroidManifest.xml:17:9-41 Warning:
+	android:extractNativeLibs should not be specified in this source AndroidManifest.xml file. See https://d.android.com/guide/topics/manifest/application-element#extractNativeLibs for more information.
+The AGP Upgrade Assistant can remove the attribute from the AndroidManifest.xml file and update the build file accordingly. See https://d.android.com/studio/build/agp-upgrade-assistant for more information.
+
+> Task :app:processReleaseManifest
+> Task :app:extractProguardFiles
+
+> Task :app:configureCMakeRelease[arm64-v8a]
+Checking the license for package CMake 3.22.1 in /usr/local/lib/android/sdk/licenses
+License for package CMake 3.22.1 accepted.
+Preparing "Install CMake 3.22.1 v.3.22.1".
+"Install CMake 3.22.1 v.3.22.1" ready.
+Installing CMake 3.22.1 in /usr/local/lib/android/sdk/cmake/3.22.1
+"Install CMake 3.22.1 v.3.22.1" complete.
+"Install CMake 3.22.1 v.3.22.1" finished.
+
+> Task :app:buildCMakeRelease[arm64-v8a]
+C/C++: ninja: Entering directory `/home/runner/work/Witcher3-Native/Witcher3-Native/android/app/.cxx/Release/4g3a3u3d/arm64-v8a'
+C/C++: ccache /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android29 --sysroot=/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot -Dmain_EXPORTS -I/home/runner/work/Witcher3-Native/Witcher3-Native/android/app/src/main/cpp/../../../../../runtime -I/home/runner/work/Witcher3-Native/Witcher3-Native/deps/sdl2/include -I/home/runner/work/Witcher3-Native/Witcher3-Native/libadrenotools/include -I/home/runner/work/Witcher3-Native/Witcher3-Native/libadrenotools/lib/linkernsbypass/. -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -O3 -DNDEBUG  -fPIC -O2 -fno-strict-aliasing -march=armv8.4-a -fno-emulated-tls -DW3_TSO -MD -MT CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp.o -MF CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp.o.d -o CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp.o -c /home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp
+C/C++: /home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp:160:53: error: use of undeclared identifier 'getpid'; did you mean 'getpt'?
+C/C++:         bool readable = (obj & 7) == 0 && process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == 8;
+C/C++:                                                            ^~~~~~
+C/C++:                                                            getpt
+C/C++: /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/stdlib.h:161:5: note: 'getpt' declared here
+C/C++: int getpt(void);
+C/C++:     ^
+C/C++: 1 error generated.
+
+> Task :app:buildCMakeRelease[arm64-v8a] FAILED
+> Task :app:processReleaseManifestForPackage
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_10-1797573409810.json
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':app:buildCMakeRelease[arm64-v8a]'.
+> com.android.ide.common.process.ProcessException: ninja: Entering directory `/home/runner/work/Witcher3-Native/Witcher3-Native/android/app/.cxx/Release/4g3a3u3d/arm64-v8a'
+  [1/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/imports64.cpp.o
+  [2/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/core64.cpp.o
+  [3/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/loader64.cpp.o
+  [4/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/sync64.cpp.o
+  [5/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/kernel32_64.cpp.o
+  [6/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/files64.cpp.o
+  [7/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp.o
+  FAILED: CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp.o 
+  ccache /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++ --target=aarch64-none-linux-android29 --sysroot=/usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot -Dmain_EXPORTS -I/home/runner/work/Witcher3-Native/Witcher3-Native/android/app/src/main/cpp/../../../../../runtime -I/home/runner/work/Witcher3-Native/Witcher3-Native/deps/sdl2/include -I/home/runner/work/Witcher3-Native/Witcher3-Native/libadrenotools/include -I/home/runner/work/Witcher3-Native/Witcher3-Native/libadrenotools/lib/linkernsbypass/. -g -DANDROID -fdata-sections -ffunction-sections -funwind-tables -fstack-protector-strong -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wformat -Werror=format-security   -O3 -DNDEBUG  -fPIC -O2 -fno-strict-aliasing -march=armv8.4-a -fno-emulated-tls -DW3_TSO -MD -MT CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp.o -MF CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp.o.d -o CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp.o -c /home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp
+  /home/runner/work/Witcher3-Native/Witcher3-Native/runtime/dispatch64.cpp:160:53: error: use of undeclared identifier 'getpid'; did you mean 'getpt'?
+          bool readable = (obj & 7) == 0 && process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == 8;
+                                                             ^~~~~~
+                                                             getpt
+  /usr/local/lib/android/sdk/ndk/26.1.10909125/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include/stdlib.h:161:5: note: 'getpt' declared here
+  int getpt(void);
+      ^
+  1 error generated.
+  [8/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/sse42.cpp.o
+  [9/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/misc64.cpp.o
+  [10/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/runtime/user32_64.cpp.o
+  [11/523] Building CXX object CMakeFiles/main.dir/main_android.cpp.o
+  [12/523] Building CXX object CMakeFiles/main.dir/home/runner/work/Witcher3-Native/Witcher3-Native/lifted/lifted_004e.cpp.o
+  ninja: build stopped: subcommand failed.
+  
+  C++ build system [build] failed while executing:
+      /usr/local/lib/android/sdk/cmake/3.22.1/bin/ninja \
+        -C \
+        /home/runner/work/Witcher3-Native/Witcher3-Native/android/app/.cxx/Release/4g3a3u3d/arm64-v8a \
+        file_redirect_hook \
+        gsl_alloc_hook \
+        hook_impl \
+        main \
+        main_hook
+    from /home/runner/work/Witcher3-Native/Witcher3-Native/android/app
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 32s
+17 actionable tasks: 17 executed
