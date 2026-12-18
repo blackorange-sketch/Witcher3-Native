@@ -152,6 +152,7 @@ uint64_t guestCall(CPU* c, uint64_t fn, std::initializer_list<uint64_t> args)
 
 // the lifter's guards (lifted64.h): the game met one of its destroyed objects; skipped, logged the first times
 #include <sys/uio.h>
+#include <unistd.h>
 bool w3_object_ok(uint64_t obj, uint64_t at)
 {
 	if (!obj) return true;
