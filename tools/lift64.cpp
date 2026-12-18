@@ -232,6 +232,19 @@ void flagRW(Ins& i)
 
 // ---- operand text ------------------------------------------------------------------------------
 
+// Functions whose memory is the calling thread's own (the audio thread's Vorbis decoder in Wwise: codebooks, bit
+// reader, residue, inverse MDCT; no imports, no locked instructions, data handed over by the stream manager under its
+// locks): their accesses are plain, without the x86 ordering (35% of the audio thread's core before).
+static bool privateFn = false;
+static bool isPrivateFn(uint64_t e)
+{
+	static const std::set<uint64_t> fns = {
+		0x141252850, 0x14124fba0, 0x14124ef40, 0x141252b40, 0x14124ee50, 0x1412517c0, 0x141252cf0, 0x14124f6f0,
+		0x1412505c0, 0x1412511f0, 0x1412514e0, 0x14124ee30, 0x14124f690, 0x14124fa00, 0x14124eef0, 0x141252840,
+	};
+	return fns.count(e) != 0;
+}
+
 struct Emit
 {
 	Ins* in;
@@ -298,7 +311,7 @@ struct Emit
 	// stack-local accesses (base rsp, or rbp while it is this function's frame pointer) skip the memory-model barriers
 	bool local(const cs_x86_op& op) const
 	{
-		return op.type == X86_OP_MEM && (op.mem.base == X86_REG_RSP || (op.mem.base == X86_REG_RBP && in && in->rbpFrame));
+		return op.type == X86_OP_MEM && (privateFn || op.mem.base == X86_REG_RSP || (op.mem.base == X86_REG_RBP && in && in->rbpFrame));
 	}
 
 	std::string rd(const cs_x86_op& op, const char* eaVar = nullptr, int forceSize = 0)
@@ -1787,6 +1800,7 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 		if (i.id == X86_INS_CALL && i.x.op_count == 1 && i.x.operands[0].type == X86_OP_IMM) res.calls.push_back((uint64_t)i.x.operands[0].imm);
 
 	Gen g{opt.funcEntries, entry, &code, {}};
+	privateFn = isPrivateFn(entry);
 	g.abi = opt.abi;
 	std::string body;
 	if (!code.empty() && code.begin()->first != entry)
