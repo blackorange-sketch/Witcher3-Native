@@ -1800,6 +1800,17 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 		std::string one;
 		if (labels.count(va)) one += lab(va) + ":;\n";
 		if (opt.emit) one += fmt("\t/* %llx %s %s */\n", (unsigned long long)va, i.mn.c_str(), i.ops.c_str());
+		// guards for the game's own bugs that Windows forgives by luck (checked before the instruction)
+		{
+			// 1400a0ed0: a queue of objects processed after a save is loaded (reloading after a death) holds one already
+			// destroyed: its vtable is gone (0, or the memory reused). Such an entry is skipped, as a null one is.
+			static const struct { uint64_t at, to; const char* reg; } guards[] = {
+				{0x1400a0f05ull, 0x1400a0f49ull, "rdi"},
+			};
+			for (auto& gd : guards)
+				if (va == gd.at && labels.count(gd.to) && opt.emit)
+					one += fmt("\tif (!w3_object_ok(%s, 0x%llxull)) goto %s;\n", gd.reg, (unsigned long long)va, lab(gd.to).c_str());
+		}
 		if (i.id == 0) { g.unsup.push_back(fmt("%llx (bad)", (unsigned long long)va)); one += "\tunsupported(c, " + hex(va) + ", \"undecodable\");\n"; }
 		else g.gen(i, one);
 		if (!i.terminal && !code.count(i.next)) one += "\tunsupported(c, " + hex(va) + ", \"falls off the decoded function\");\n";
@@ -1851,18 +1862,36 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 			// call per chunk. The loops over all items (each one found from the first chunk) made it the main thread's
 			// top function in the long frames; here the walk is a loop.
 			{0x141485ba0ull, "\x48\x83\xec\x28\x48\x85\xd2\x78\x22\x4c\x8b\x09\x49\x3b\xd1\x72\x1a\x48\x8b\x41\x10", 21,
-			 "\tuint64_t ch = c->r[1], i = c->r[2];\n"
+			 // A loop over all items (UI tree, on the render thread in the long frames) finds each from the first chunk:
+			 // the chunk found last is remembered per thread and used again while it still holds (same head, same
+			 // chunk and predecessor with the same bases and links, the item between their bases).
+			 "\tuint64_t head = c->r[1], i = c->r[2], ch = head;\n"
+			 "\tstruct Memo { uint64_t head, headBase, headNext, chunk, chunkBase, chunkNext, prev, prevBase; };\n"
+			 "\tstatic thread_local Memo m = {};\n"
+			 "\t#define W3LD(a) (*(const uint64_t*)(uintptr_t)(a))\n"
+			 "\tif ((int64_t)i >= 0 && m.head == head && head && W3LD(head) == m.headBase && W3LD(head + 8) == m.headNext &&\n"
+			 "\t\tW3LD(m.chunk) == m.chunkBase && W3LD(m.chunk + 8) == m.chunkNext && i >= m.chunkBase &&\n"
+			 "\t\t(m.prev == 0 ? m.chunk == head : (W3LD(m.prev) == m.prevBase && W3LD(m.prev + 8) == m.chunk && i < m.prevBase)))\n"
+			 "\t{\n"
+			 "\t\tuint64_t k = (uint64_t)(uint32_t)i - m.chunkBase;\n"
+			 "\t\tc->r[9] = m.chunkBase; c->r[8] = k << 6; c->r[1] = m.chunk;\n"
+			 "\t\tc->r[0] = W3LD(m.chunk + 16) + 16 + (k << 6);\n"
+			 "\t\tc->r[4] += 8;\n\t\treturn;\n"
+			 "\t}\n"
+			 "\tuint64_t prev = 0;\n"
 			 "\tfor (;;)\n\t{\n"
 			 "\t\tif ((int64_t)i >= 0)\n\t\t{\n"
-			 "\t\t\tuint64_t base = *(const uint64_t*)(uintptr_t)ch;\n"
+			 "\t\t\tuint64_t base = W3LD(ch);\n"
 			 "\t\t\tc->r[9] = base;\n"
 			 "\t\t\tif (i >= base)\n\t\t\t{\n"
 			 "\t\t\t\tuint64_t k = (uint64_t)(uint32_t)i - base;\n"
 			 "\t\t\t\tc->r[8] = k << 6; c->r[1] = ch;\n"
-			 "\t\t\t\tc->r[0] = *(const uint64_t*)(uintptr_t)(ch + 16) + 16 + (k << 6);\n"
+			 "\t\t\t\tc->r[0] = W3LD(ch + 16) + 16 + (k << 6);\n"
+			 "\t\t\t\tm = {head, W3LD(head), W3LD(head + 8), ch, base, W3LD(ch + 8), prev, prev ? W3LD(prev) : 0};\n"
 			 "\t\t\t\tbreak;\n\t\t\t}\n\t\t}\n"
-			 "\t\tch = *(const uint64_t*)(uintptr_t)(ch + 8);\n"
-			 "\t}\n\tc->r[4] += 8;\n"},
+			 "\t\tprev = ch;\n"
+			 "\t\tch = W3LD(ch + 8);\n"
+			 "\t}\n\t#undef W3LD\n\tc->r[4] += 8;\n"},
 		};
 		for (auto& f : crt)
 			if (entry == f.addr && bytesAt(entry, f.len) == std::string(f.sig, f.len))

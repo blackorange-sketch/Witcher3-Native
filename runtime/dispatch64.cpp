@@ -149,3 +149,10 @@ uint64_t guestCall(CPU* c, uint64_t fn, std::initializer_list<uint64_t> args)
 	return r;
 }
 }
+
+// the lifter's guards (lifted64.h): the game met one of its destroyed objects; skipped, logged the first times
+void w3_bad_object(uint64_t obj, uint64_t vt, uint64_t at)
+{
+	static std::atomic<int> n{0};
+	if (n.fetch_add(1) < 20) rt::log("guard at %llx: object %llx has no vtable (%llx): destroyed, skipped", (unsigned long long)at, (unsigned long long)obj, (unsigned long long)vt);
+}
