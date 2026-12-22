@@ -148,6 +148,8 @@ extern "C" int SDL_main(int argc, char** argv)
 		if (!cfg.empty()) setenv("DXVK_CONFIG", cfg.c_str(), 1);
 		rt::log("texture detail: %s", tex == 0 ? "high (as the game sets it)" : tex == 1 ? "medium (LOD bias 0.5, no anisotropy)" : "low (LOD bias 1.0, no anisotropy)");
 	}
+	if (argc > 23) rt::config.worldScale = atoi(argv[23]);
+	rt::config.stageTest = argc > 24 && argv[24][0] == '1';
 	if (argc > 15) rt::config.quality = atoi(argv[15]);
 	if (argc > 18) rt::config.fpsLimit = atoi(argv[18]);
 	if (argc > 19) rt::config.bigCores = argv[19][0] != '0';

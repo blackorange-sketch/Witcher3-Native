@@ -1,0 +1,182 @@
+// Levers inside the game's renderer, found in the exe (docs: the project's exe notes).
+//
+// f_140c1cab0 draws one view (rdx + 0x10: the frame's description). In it, from 0xb30a on, is one byte per engine show
+// flag (SHOW_Terrain, SHOW_Particles, ... - the editor's switches, still tested by the retail renderer), copied fresh
+// for every frame. The lifter calls w3_frame_hook at its first instruction:
+//  - WORLD RESOLUTION: the engine's own Rendering/ForcedRendererResolution: the 3D view is drawn at a smaller size and
+//    scaled up, the interface stays at the game's resolution. The variable is marked as not read from the settings
+//    files, so it is set in memory.
+//  - GPU STAGE TEST: each stage is switched off for a few seconds while the player stands still and the GPU's work per
+//    frame is compared with the frames before and after: what each stage of this scene costs, on this phone.
+#include "rt64.h"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace rt
+{
+namespace
+{
+constexpr uint64_t kFlags = 0xb30a, kWidth = 0x818, kHeight = 0x81c;
+using Clock = std::chrono::steady_clock;
+
+// name, show flag (or -1), a config variable's byte (or 0), the value while tested
+struct Stage { const char* name; int flag; uint64_t var; uint8_t value; };
+const Stage stages[] = {
+	{"Shadows (all)", 7, 0, 0}, {"SpeedTreeShadows", 70, 0, 0}, {"HiResEntityShadows", 81, 0, 0},
+	{"Terrain", 10, 0, 0}, {"Foliage (trees and grass)", 11, 0, 0}, {"GenericGrass", 147, 0, 0},
+	{"GeometryStatic", 206, 0, 0}, {"GeometrySkinned", 205, 0, 0}, {"Decals", 35, 0, 0}, {"DynamicDecals", 169, 0, 0},
+	{"Stripes", 175, 0, 0}, {"HairAndFur", 203, 0, 0}, {"Lighting", 36, 0, 0}, {"Lights", 9, 0, 0},
+	{"DistantLights", 105, 0, 0}, {"CameraLights", 222, 0, 0}, {"Emissive", 30, 0, 0}, {"LocalReflections", 189, 0, 0},
+	{"Refraction", 38, 0, 0}, {"ForwardPass", 204, 0, 0}, {"Particles", 16, 0, 0}, {"Skybox", 221, 0, 0},
+	{"Flares", 47, 0, 0}, {"Fog", -1, 0x142aa3788ull, 0}, {"PostProcess (all)", 12, 0, 0},
+};
+constexpr int kStages = sizeof stages / sizeof stages[0];
+
+struct Phase { int stage; double busy = 0, mhz = 0, fps = 0, work = 0; };   // stage -1: nothing switched off
+std::atomic<int> active{-1};          // the stage switched off now
+std::atomic<bool> testing{false};
+std::atomic<uint64_t> worldFrames{0};
+
+bool readNum(const char* p, long& v)
+{
+	FILE* f = fopen(p, "r");
+	if (!f) return false;
+	bool ok = fscanf(f, "%ld", &v) == 1;
+	fclose(f);
+	return ok;
+}
+bool gpuNow(long& busy, long& mhz)
+{
+	if (!readNum("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", busy)) return false;
+	if (readNum("/sys/class/kgsl/kgsl-3d0/clock_mhz", mhz) && mhz > 0) return true;
+	if (readNum("/sys/class/kgsl/kgsl-3d0/gpuclk", mhz) && mhz > 0) { mhz /= 1000000; return true; }
+	return false;
+}
+
+void measure(Phase& p, int settleMs, int ms)
+{
+	std::this_thread::sleep_for(std::chrono::milliseconds(settleMs));
+	uint64_t f0 = framesPresented.load();
+	auto t0 = Clock::now();
+	double work = 0, b = 0, m = 0;
+	int n = 0;
+	while (Clock::now() - t0 < std::chrono::milliseconds(ms))
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		long busy, mhz;
+		if (gpuNow(busy, mhz)) { work += busy / 100.0 * mhz; b += busy; m += mhz; n++; }
+	}
+	double s = std::chrono::duration<double>(Clock::now() - t0).count();
+	p.fps = (framesPresented.load() - f0) / s;
+	if (n) { p.busy = b / n; p.mhz = m / n; p.work = p.fps > 1 ? work / n / p.fps : 0; }   // million GPU cycles per frame
+}
+
+void testThread()
+{
+	long busy = 0, mhz = 0;
+	if (!gpuNow(busy, mhz)) { log("stage test: the GPU's counters can not be read on this phone"); return; }
+	log("stage test: waits for the game world (the GPU busy for 40 s)");
+	int good = 0;
+	while (good < 40)
+	{
+		uint64_t f = worldFrames.load();
+		std::this_thread::sleep_for(std::chrono::seconds(1));
+		good = gpuNow(busy, mhz) && busy >= 35 && worldFrames.load() > f + 5 ? good + 1 : 0;
+	}
+	testing = true;
+	for (int pass = 1; pass <= 2; pass++)
+	{
+		log("stage test: pass %d of 2 begins (%d stages, ~3.5 minutes): stand still, do not turn the camera", pass, kStages);
+		std::vector<Phase> ph;
+		for (int i = 0; i < kStages; i++)
+		{
+			if (i % 2 == 0) { active = -1; Phase b{-1}; measure(b, 1500, 3500); ph.push_back(b); }
+			log("stage test: off: %s", stages[i].name);   // first, so a crash names its stage
+			active = i;
+			Phase t{i};
+			measure(t, 1500, 3500);
+			ph.push_back(t);
+		}
+		active = -1;
+		Phase last{-1};
+		measure(last, 1500, 3500);
+		ph.push_back(last);
+		std::vector<std::pair<double, std::string>> rows;
+		double base = 0; int nb = 0;
+		for (auto& p : ph) if (p.stage < 0) { base += p.work; nb++; }
+		base /= nb;
+		for (size_t i = 0; i < ph.size(); i++)
+		{
+			if (ph[i].stage < 0) continue;
+			// against the baselines right before and after it: the clock and the scene drift
+			size_t a = i, z = i;
+			while (ph[a].stage >= 0) a--;
+			while (ph[z].stage >= 0) z++;
+			double ref = (ph[a].work + ph[z].work) / 2, off = ref > 0 ? 100.0 * (ref - ph[i].work) / ref : 0;
+			char b[200];
+			snprintf(b, sizeof b, "%6.1f%%  %-28s %5.2f -> %5.2f Mcycles a frame (%.1f fps, busy %.0f%% at %.0f MHz)", off, stages[ph[i].stage].name, ref, ph[i].work, ph[i].fps, ph[i].busy, ph[i].mhz);
+			rows.push_back({off, b});
+		}
+		std::sort(rows.rbegin(), rows.rend());
+		double lo = 1e9, hi = 0;
+		for (auto& p : ph) if (p.stage < 0) { lo = std::min(lo, p.work); hi = std::max(hi, p.work); }
+		log("stage test: pass %d: a frame costs the GPU %.2f million cycles (baselines %.2f to %.2f: the noise). Saved with a stage off:", pass, base, lo, hi);
+		for (auto& r : rows) log("stage test:  %s", r.second.c_str());
+	}
+	testing = false;
+	log("stage test: done, everything is on again");
+}
+}
+
+void startGpuStages()
+{
+	if (config.stageTest) std::thread(testThread).detach();
+}
+}
+
+// on the game's render thread, before each view is drawn; frame: its description
+void w3_frame_hook(uint64_t rdx)
+{
+	using namespace rt;
+	uint64_t frame = rdx + 0x10;
+	static bool first = true;
+	if (first)
+	{
+		first = false;
+		startGpuStages();
+		if (config.worldW > 0 && config.worldH > 0)
+		{
+			guest::store<uint32_t>(0x142aa32f0ull, (uint32_t)config.worldW);
+			guest::store<uint32_t>(0x142aa3328ull, (uint32_t)config.worldH);
+			guest::store<uint8_t>(0x142aa3248ull, 1);
+			log("world resolution: %dx%d (the interface at the game's resolution)", config.worldW, config.worldH);
+		}
+	}
+	uint32_t w = guest::load<uint32_t>(frame + kWidth), h = guest::load<uint32_t>(frame + kHeight);
+	static uint32_t lw = 0, lh = 0;
+	static int told = 0;
+	if ((w != lw || h != lh) && told < 12) { told++; lw = w; lh = h; log("a view is drawn at %ux%u", w, h); }
+	if (w <= h || w > 8192) return;   // not the player's view (environment probes are square)
+	worldFrames.fetch_add(1, std::memory_order_relaxed);
+	if (!testing.load(std::memory_order_relaxed)) return;
+	static int applied = -1;
+	static uint8_t varWas = 0;
+	int a = active.load(std::memory_order_relaxed);
+	if (a != applied)
+	{
+		if (applied >= 0 && stages[applied].var) guest::store<uint8_t>(stages[applied].var, varWas);
+		if (a >= 0 && stages[a].var) { varWas = guest::load<uint8_t>(stages[a].var); guest::store<uint8_t>(stages[a].var, stages[a].value); }
+		if (a >= 0 && stages[a].flag >= 0 && guest::load<uint8_t>(frame + kFlags + stages[a].flag) == 0)
+			log("stage test: %s was off already", stages[a].name);
+		// a frame description used again would keep the stage before switched off: seen as 0 here
+		if (applied >= 0 && stages[applied].flag >= 0 && guest::load<uint8_t>(frame + kFlags + stages[applied].flag) == 0)
+			log("stage test: %s stays off", stages[applied].name);
+		applied = a;
+	}
+	if (a >= 0 && stages[a].flag >= 0) guest::store<uint8_t>(frame + kFlags + stages[a].flag, stages[a].value);
+}

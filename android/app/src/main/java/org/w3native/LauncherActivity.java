@@ -226,6 +226,10 @@ public class LauncherActivity extends Activity {
                 d -> setGpuMode((prefs.getInt("gpumode", 0) + d + GPU_MODES.length) % GPU_MODES.length),
                 () -> pickFrom("TURNIP MODE", java.util.Arrays.asList(GPU_MODES), prefs.getInt("gpumode", 0), i -> { setGpuMode(i); bump(gpuModeValue); }));
         setGpuMode(prefs.getInt("gpumode", 0));
+        worldValue = chooserRow(pg, "WORLD RESOLUTION", "The 3D world drawn smaller than RESOLUTION and scaled up; menus, text and the map stay sharp. The strongest way to unload the GPU",
+                d -> setWorld((prefs.getInt("world", 0) + d + WORLD.length) % WORLD.length),
+                () -> pickFrom("WORLD RESOLUTION", java.util.Arrays.asList(WORLD), prefs.getInt("world", 0), i -> { setWorld(i); bump(worldValue); }));
+        setWorld(prefs.getInt("world", 0));
         texValue = chooserRow(pg, "TEXTURE DETAIL", "Lower: the GPU reads smaller versions of the textures (less memory traffic, cooler), the picture a little softer",
                 d -> setTex((prefs.getInt("texdetail", 0) + d + TEX.length) % TEX.length),
                 () -> pickFrom("TEXTURE DETAIL", java.util.Arrays.asList(TEX), prefs.getInt("texdetail", 0), i -> { setTex(i); bump(texValue); }));
@@ -261,6 +265,7 @@ public class LauncherActivity extends Activity {
         logRow.addView(show);
         toggleRow(pg, "PROFILER", "Every 20 s the log gets the frame rate and where the game spends its time (costs a little speed)", "profile", false);
         toggleRow(pg, "FAST CORES ONLY", "Game threads stay off the slow CPU cores and the frame's threads go first (fewer stutters)", "bigcores", true);
+        toggleRow(pg, "GPU STAGE TEST", "For one run: stand still in the world for 8 minutes; parts of the picture vanish in turn and w3.log gets what each costs the GPU", "stagetest", false);
         toggleRow(pg, "GPU DIAGNOSTICS", "Turnip's performance warnings into w3native/mesa.log (slower; for bug reports)", "gpudiag", false);
         toggleRow(pg, "ONE CPU CORE", "Diagnosis: the whole game on one core (slow). If crashes stop with it, they come from threads", "onecore", false);
 
@@ -582,6 +587,10 @@ public class LauncherActivity extends Activity {
 
     static final String[] GPU_MODES = { "AUTO", "GMEM", "SYSMEM", "MEASURED" };
     static final String[] TEX = { "HIGH", "MEDIUM", "LOW" };
+    static final String[] WORLD = { "100%", "85%", "75%", "65%", "50%" };
+    static final int[] WORLD_PCT = { 100, 85, 75, 65, 50 };
+    TextView worldValue;
+    void setWorld(int i) { prefs.edit().putInt("world", i).apply(); worldValue.setText(WORLD[Math.max(0, Math.min(WORLD.length - 1, i))]); }
     static final String[] TESS = { "AS IN GAME", "MEDIUM", "LOW", "OFF" };
     TextView tessValue;
     void setTess(int i) { prefs.edit().putInt("tess", i).apply(); tessValue.setText(TESS[Math.max(0, Math.min(TESS.length - 1, i))]); }
@@ -858,6 +867,8 @@ public class LauncherActivity extends Activity {
         i.putExtra("gpumode", prefs.getInt("gpumode", 0));
         i.putExtra("texdetail", prefs.getInt("texdetail", 0));
         i.putExtra("tess", prefs.getInt("tess", 0));
+        i.putExtra("worldscale", WORLD_PCT[Math.max(0, Math.min(WORLD_PCT.length - 1, prefs.getInt("world", 0)))]);
+        i.putExtra("stagetest", prefs.getBoolean("stagetest", false));
         i.putExtra("scaler", prefs.getBoolean("scaler", true));
         i.putExtra("fpslimit", prefs.getInt("fpslimit", 0));
         i.putExtra("bigcores", prefs.getBoolean("bigcores", true));
