@@ -150,19 +150,118 @@ uint64_t guestCall(CPU* c, uint64_t fn, std::initializer_list<uint64_t> args)
 }
 }
 
-// the lifter's guards (lifted64.h): the game met one of its destroyed objects; skipped, logged the first times
+// The engine's objects (CObject) and its garbage collector (see lifted64.h).
+// [0x14296ad68]: the map of all objects: array (+0) of pointers by index, count (+8); an object keeps its index at
+// +0x50 (0: not registered, -1: a default object) and its flags at +0x54. [0x14296ad70]: the root set (objects the
+// collector must keep), a hash of object -> count. Virtual 0xa8 (GetIndex) is one and the same function in all the 1774
+// classes made from CObject: what tells a live object from memory used again.
 #include <sys/uio.h>
 #include <unistd.h>
+#include <chrono>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+namespace
+{
+constexpr uint64_t kObjectMap = 0x14296ad68ull, kRootSet = 0x14296ad70ull, kGetIndex = 0x1413361f0ull;
+constexpr uint64_t kRootRemove = 0x140078690ull, kRootCount = 0x140078750ull;
+constexpr uint64_t kRdata = 0x141cc8000ull, kRdataEnd = 0x1427d90d4ull;
+
+// Can the page be read? The kernel is asked once per page and 50 ms: the collector visits every object of the game.
+bool pageReadable(uint64_t a)
+{
+	struct Seen { uint64_t page; int64_t until; };
+	static thread_local Seen seen[1024];
+	uint64_t page = a >> 12;
+	int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
+	Seen& s = seen[page & 1023];
+	if (s.page == page && now < s.until) return true;
+	uint64_t v;
+	iovec local{&v, 8}, remote{(void*)(uintptr_t)(a & ~7ull), 8};
+	if (process_vm_readv(getpid(), &local, 1, &remote, 1, 0) != 8) return false;
+	s = {page, now + 50000000};
+	return true;
+}
+
+// the class behind a vtable, from its RTTI
+std::string className(uint64_t vt)
+{
+	if ((vt & 7) || vt < kRdata + 8 || vt >= kRdataEnd) return "?";
+	uint64_t col = guest::load<uint64_t>(vt - 8);
+	if ((col & 3) || col < kRdata || col >= kRdataEnd) return "?";
+	uint64_t td = 0x140000000ull + guest::load<uint32_t>(col + 12);
+	if (td < kRdata || td >= 0x1431faf90ull) return "?";
+	char b[96];
+	memcpy(b, guest::host(td + 16), 95);
+	b[95] = 0;
+	return b;
+}
+
+struct Rooted { uint64_t vt, from; };
+std::mutex rootedLock;
+std::unordered_map<uint64_t, Rooted> rooted;   // every object ever put in the root set and not destroyed since
+}
+
 bool w3_object_ok(uint64_t obj, uint64_t at)
 {
 	if (!obj) return true;
 	uint64_t vt = 0;
-	iovec local{&vt, 8}, remote{(void*)(uintptr_t)obj, 8};
-	bool readable = (obj & 7) == 0 && process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == 8;
-	if (readable && vt >= 0x140000000ull && vt < 0x150000000ull) return true;
+	const char* why = "is not readable";
+	if ((obj & 7) == 0 && pageReadable(obj) && pageReadable(obj + 0x57))
+	{
+		vt = guest::load<uint64_t>(obj);
+		why = "is no object of the engine any more";
+		if (!(vt & 7) && vt >= kRdata && vt < kRdataEnd && guest::load<uint64_t>(vt + 0xa8) == kGetIndex)
+		{
+			int32_t idx = guest::load<int32_t>(obj + 0x50);
+			uint64_t map = guest::load<uint64_t>(kObjectMap);
+			if (idx == 0 || idx == -1) return true;
+			if (idx > 0 && (uint32_t)idx < guest::load<uint32_t>(map + 8) && guest::load<uint64_t>(guest::load<uint64_t>(map) + 8ull * idx) == obj) return true;
+			why = "is not in the map of objects";
+		}
+	}
 	static std::atomic<int> n{0};
 	if (n.fetch_add(1) < 20)
-		rt::log("guard at %llx: object %llx %s (%llx): destroyed, skipped", (unsigned long long)at, (unsigned long long)obj,
-			readable ? "has no vtable" : "is not readable", (unsigned long long)vt);
+	{
+		std::string was = "not from the root set";
+		{
+			std::lock_guard<std::mutex> l(rootedLock);
+			auto it = rooted.find(obj);
+			if (it != rooted.end()) { char b[40]; snprintf(b, sizeof b, " put there from %llx", (unsigned long long)it->second.from); was = "a root, was " + className(it->second.vt) + b; }
+		}
+		rt::log("guard at %llx: object %llx %s (%llx): skipped; %s", (unsigned long long)at, (unsigned long long)obj, why, (unsigned long long)vt, was.c_str());
+	}
 	return false;
+}
+
+// at the entry of the root set's "add"
+void w3_root_hook(uint64_t obj, uint64_t rsp)
+{
+	if (!obj) return;
+	std::lock_guard<std::mutex> l(rootedLock);
+	rooted[obj] = {guest::load<uint64_t>(obj), guest::load<uint64_t>(rsp)};
+}
+
+// at the entry of "an object leaves the map" (it is being destroyed): one still in the root set is taken out of it,
+// or the collector would walk into freed memory for ever after
+void w3_unregister_hook(CPU* c, uint64_t obj)
+{
+	Rooted r;
+	{
+		std::lock_guard<std::mutex> l(rootedLock);
+		auto it = rooted.find(obj);
+		if (it == rooted.end()) return;
+		r = it->second;
+		rooted.erase(it);
+	}
+	uint64_t set = guest::load<uint64_t>(kRootSet);
+	if (!set) return;
+	uint32_t flags = guest::load<uint32_t>(obj + 0x54);
+	int times = 0;
+	while (times < 64 && (uint32_t)rt::guestCall(c, kRootCount, {set, obj}) > 0) { rt::guestCall(c, kRootRemove, {set, obj}); times++; }
+	if (!times) return;
+	static std::atomic<int> n{0};
+	if (n.fetch_add(1) < 20)
+		rt::log("root set: %s %llx is destroyed while a root (count %d, flags %x, put there from %llx, destroyed from %llx): taken out",
+			className(r.vt).c_str(), (unsigned long long)obj, times, flags, (unsigned long long)r.from, (unsigned long long)guest::load<uint64_t>(c->r[RSP]));
 }

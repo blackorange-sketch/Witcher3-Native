@@ -27,6 +27,8 @@ static inline v4f vsel(v4i m, v4f a, v4f b) { return (v4f)((m & (v4i)a) | (~m & 
 // the lifter's guards: an object whose vtable is not in the image (destroyed, its memory reused) is skipped
 // (the object pointer itself may be stale too, into memory no longer mapped: read through the kernel, no fault)
 bool w3_object_ok(uint64_t obj, uint64_t at);
+void w3_root_hook(uint64_t obj, uint64_t rsp);       // dispatch64.cpp: an object enters the root set
+void w3_unregister_hook(CPU* c, uint64_t obj);       // ... is destroyed
 void w3_frame_hook(uint64_t frame);   // gpustage64.cpp
 static inline v4f vsqrt4(v4f v)
 {

@@ -1826,6 +1826,9 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 					one += fmt("\tif (!w3_object_ok(%s, 0x%llxull)) goto %s;\n", gd.reg, (unsigned long long)va, lab(gd.to).c_str());
 			// the renderer's "draw one view" (runtime/gpustage64.cpp)
 			if (va == 0x140c1cab0ull && entry == va && opt.emit) one += "\tw3_frame_hook(rdx);\n";
+			// the collector's root set: an object must not be destroyed while in it (runtime/dispatch64.cpp)
+			if (va == 0x1400785c0ull && entry == va && opt.emit) one += "\tw3_root_hook(rdx, rsp);\n";
+			if (va == 0x1400781c0ull && entry == va && opt.emit) one += "\tw3_unregister_hook(c, rdx);\n";
 		}
 		if (i.id == 0) { g.unsup.push_back(fmt("%llx (bad)", (unsigned long long)va)); one += "\tunsupported(c, " + hex(va) + ", \"undecodable\");\n"; }
 		else g.gen(i, one);

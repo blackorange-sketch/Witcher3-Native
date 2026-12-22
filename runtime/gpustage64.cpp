@@ -6,6 +6,7 @@
 //  - WORLD RESOLUTION: the engine's own Rendering/ForcedRendererResolution: the 3D view is drawn at a smaller size and
 //    scaled up, the interface stays at the game's resolution. The variable is marked as not read from the settings
 //    files, so it is set in memory.
+//  - RENDER LOAD: some stages are left out for good.
 //  - GPU STAGE TEST: each stage is switched off for a few seconds while the player stands still and the GPU's work per
 //    frame is compared with the frames before and after: what each stage of this scene costs, on this phone.
 #include "rt64.h"
@@ -35,7 +36,20 @@ const Stage stages[] = {
 	{"Refraction", 38, 0, 0}, {"ForwardPass", 204, 0, 0}, {"Particles", 16, 0, 0}, {"Skybox", 221, 0, 0},
 	{"Flares", 47, 0, 0}, {"Fog", -1, 0x142aa3788ull, 0}, {"PostProcess (all)", 12, 0, 0},
 };
+constexpr int kPasses = 1;
 constexpr int kStages = sizeof stages / sizeof stages[0];
+
+// RENDER LOAD in the launcher: what the test of 22.12 found costly and hard to miss (% of the GPU's work in a village
+// outdoors; the noise is ~3%)
+struct Light { int level, flag; };
+const Light lights[] = {
+	{1, 38},    // Refraction 10%: the world bent behind water and hot air (a copy of the picture and more)
+	{1, 189},   // LocalReflections 5%
+	{1, 81},    // HiResEntityShadows 4%: a second, finer shadow map for the characters
+	{2, 222},   // CameraLights 5%: the soft extra light on the characters near the camera
+	{2, 147},   // GenericGrass 4.5%
+	{2, 70},    // SpeedTreeShadows 3.5%: the trees' shadows
+};
 
 struct Phase { int stage; double busy = 0, mhz = 0, fps = 0, work = 0; };   // stage -1: nothing switched off
 std::atomic<int> active{-1};          // the stage switched off now
@@ -89,9 +103,9 @@ void testThread()
 		good = gpuNow(busy, mhz) && busy >= 35 && worldFrames.load() > f + 5 ? good + 1 : 0;
 	}
 	testing = true;
-	for (int pass = 1; pass <= 2; pass++)
+	for (int pass = 1; pass <= kPasses; pass++)
 	{
-		log("stage test: pass %d of 2 begins (%d stages, ~3.5 minutes): stand still, do not turn the camera", pass, kStages);
+		log("stage test: pass %d of %d begins (%d stages, ~3.5 minutes): stand still, do not turn the camera", pass, kPasses, kStages);
 		std::vector<Phase> ph;
 		for (int i = 0; i < kStages; i++)
 		{
@@ -149,6 +163,7 @@ void w3_frame_hook(uint64_t rdx)
 	{
 		first = false;
 		startGpuStages();
+		if (config.renderLevel > 0) log("render load: %s", config.stageTest ? "everything, for the stage test" : config.renderLevel == 1 ? "light" : "minimum");
 		if (config.worldW > 0 && config.worldH > 0)
 		{
 			guest::store<uint32_t>(0x142aa32f0ull, (uint32_t)config.worldW);
@@ -163,6 +178,10 @@ void w3_frame_hook(uint64_t rdx)
 	if ((w != lw || h != lh) && told < 12) { told++; lw = w; lh = h; log("a view is drawn at %ux%u", w, h); }
 	if (w <= h || w > 8192) return;   // not the player's view (environment probes are square)
 	worldFrames.fetch_add(1, std::memory_order_relaxed);
+	if (config.renderLevel > 0 && !config.stageTest)
+	{
+		for (const Light& l : lights) if (config.renderLevel >= l.level) guest::store<uint8_t>(frame + kFlags + l.flag, 0);
+	}
 	if (!testing.load(std::memory_order_relaxed)) return;
 	static int applied = -1;
 	static uint8_t varWas = 0;
