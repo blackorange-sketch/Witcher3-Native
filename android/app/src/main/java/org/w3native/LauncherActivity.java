@@ -230,6 +230,10 @@ public class LauncherActivity extends Activity {
                 d -> setTex((prefs.getInt("texdetail", 0) + d + TEX.length) % TEX.length),
                 () -> pickFrom("TEXTURE DETAIL", java.util.Arrays.asList(TEX), prefs.getInt("texdetail", 0), i -> { setTex(i); bump(texValue); }));
         setTex(prefs.getInt("texdetail", 0));
+        tessValue = chooserRow(pg, "TESSELLATION", "How finely the GPU splits the ground into triangles. Lower: less GPU work, a flatter ground; OFF may leave objects slightly above or in the ground",
+                d -> setTess((prefs.getInt("tess", 0) + d + TESS.length) % TESS.length),
+                () -> pickFrom("TESSELLATION", java.util.Arrays.asList(TESS), prefs.getInt("tess", 0), i -> { setTess(i); bump(tessValue); }));
+        setTess(prefs.getInt("tess", 0));
         LinearLayout drvRow = optionRow(pg, "VULKAN DRIVER  (TURNIP REQUIRED)", "Turnip from <game folder>/w3native/driver (.zip or .so): the phone's own driver lacks what the game needs");
         driverValue = label("", 11, GOLD, condensedBold, 0.05f);
         driverValue.setMaxWidth(dp(120));
@@ -578,6 +582,9 @@ public class LauncherActivity extends Activity {
 
     static final String[] GPU_MODES = { "AUTO", "GMEM", "SYSMEM", "MEASURED" };
     static final String[] TEX = { "HIGH", "MEDIUM", "LOW" };
+    static final String[] TESS = { "AS IN GAME", "MEDIUM", "LOW", "OFF" };
+    TextView tessValue;
+    void setTess(int i) { prefs.edit().putInt("tess", i).apply(); tessValue.setText(TESS[Math.max(0, Math.min(TESS.length - 1, i))]); }
     TextView texValue;
     void setTex(int i) { prefs.edit().putInt("texdetail", i).apply(); texValue.setText(TEX[Math.max(0, Math.min(2, i))]); }
     TextView gpuModeValue;
@@ -850,6 +857,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("quality", prefs.getInt("quality", 0));
         i.putExtra("gpumode", prefs.getInt("gpumode", 0));
         i.putExtra("texdetail", prefs.getInt("texdetail", 0));
+        i.putExtra("tess", prefs.getInt("tess", 0));
         i.putExtra("scaler", prefs.getBoolean("scaler", true));
         i.putExtra("fpslimit", prefs.getInt("fpslimit", 0));
         i.putExtra("bigcores", prefs.getBoolean("bigcores", true));
