@@ -200,6 +200,7 @@ struct Pending { uint64_t id; int64_t done, want; };
 Pending pend[32];
 int64_t doneAt[32];
 uint64_t doneId[32];
+int64_t lastIdeal = 0;   // the time wanted before it was moved to a refresh
 int64_t lastWant = 0, refresh = 0, phase = 0, lastActual = 0, lastActualWant = 0;
 PaceLevel level;
 uint64_t presents = 0, shown = 0, missed = 0, stalls = 0, gaps = 0, evenGaps = 0, asked = 0, taken = 0;
@@ -229,13 +230,16 @@ int64_t take(uint64_t id)
 		lastWant = 0;
 		return 0;
 	}
+	int64_t R = refresh ? refresh : (int64_t)refreshNs.load(std::memory_order_relaxed);
 	int64_t t = doneAt[id % 32], want = t + P * level.level / 4;
 	if (lastWant)
 	{
-		int64_t nom = lastWant + P;   // keep the cadence while it stays near done + delay
+		// keep the cadence while it stays near done + delay; a period of 1 1/3 refreshes counts on from the exact time
+		// (from the refresh it was moved to, each frame would be moved up again: 30 fps instead of 45)
+		int64_t nom = (R > 0 && std::llabs(P - (P + R / 2) / R * R) > R / 20 ? lastIdeal : lastWant) + P;
 		if (want > nom - P / 2 && want < nom + P / 4) want = nom;
 	}
-	int64_t R = refresh ? refresh : (int64_t)refreshNs.load(std::memory_order_relaxed);
+	lastIdeal = want;
 	int64_t ph = phase ? phase : (int64_t)lastVsyncNs.load(std::memory_order_relaxed);
 	if (R > 0 && ph)
 	{
@@ -325,16 +329,23 @@ void present(CPU* c, uint64_t addr)
 			int64_t real = pace::refreshReal.load(std::memory_order_relaxed);
 			if (real > 0 && refresh && std::llabs(real - (int64_t)refresh) < (int64_t)refresh / 50) refresh = (uint64_t)real;
 		}
-		// a limit the screen's rate does not divide (40 while Android keeps 60 Hz) judders on every frame: the
-		// nearest even rate below it instead (60 Hz: 30), noted once per change
+		// A limit the screen's rate does not divide (45, or 40 while Android keeps 60 Hz): the rate asked for is kept,
+		// frames stay on the screen for 1, 1, 2 refreshes in turn (45 on 60 Hz). Less even than 30 or 60, but it is
+		// what was chosen; it used to fall to the nearest even rate below (30).
 		if (refresh)
 		{
 			uint64_t k = (period + refresh / 2) / refresh;
 			if (k * refresh < period - refresh / 50) k++;
 			if (k < 1) k = 1;
-			period = k * refresh;
+			bool even = k * refresh < period + period / 20;
+			if (even) period = k * refresh;
 			static uint64_t told = 0;
-			if (told == 0 || std::llabs((int64_t)told - (int64_t)period) > 200000) { told = period; log("frame limit: %.1f fps (every %llu refreshes of %.1f Hz)", 1e9 / period, (unsigned long long)k, 1e9 / refresh); }
+			if (told == 0 || std::llabs((int64_t)told - (int64_t)period) > 200000)
+			{
+				told = period;
+				if (even) log("frame limit: %.1f fps (every %llu refreshes of %.1f Hz)", 1e9 / period, (unsigned long long)k, 1e9 / refresh);
+				else log("frame limit: %.1f fps on a %.1f Hz screen: frames last %llu or %llu refreshes in turn", 1e9 / period, 1e9 / refresh, (unsigned long long)(k - 1), (unsigned long long)k);
+			}
 		}
 		// with the screen's vsync known and the limit dividing its rate (40 on 120 Hz): frames every N refreshes,
 		// handed over half a refresh after a vsync, so a little lateness never moves one to another refresh

@@ -30,6 +30,7 @@ bool w3_object_ok(uint64_t obj, uint64_t at);
 void w3_root_hook(uint64_t obj, uint64_t rsp);       // dispatch64.cpp: an object enters the root set
 void w3_unregister_hook(CPU* c, uint64_t obj);       // ... is destroyed
 void w3_frame_hook(uint64_t frame);   // gpustage64.cpp
+void w3_overlay_hook(CPU* c, uint64_t renderer, uint64_t frame, uint64_t info, uint64_t overlay);
 static inline v4f vsqrt4(v4f v)
 {
 #if defined(__aarch64__) && defined(__clang__)

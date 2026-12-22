@@ -153,6 +153,58 @@ void startGpuStages()
 }
 }
 
+// WORLD RESOLUTION, the second half. At the entry of f_140c23040 (the interface drawn over the finished picture): the
+// 3D picture is in the top left worldW x worldH corner of render surface 0x13, which has the game's full size, and the
+// engine would draw the interface into that corner as well, then stretch the corner over the screen. Flash lays itself
+// out for the full size, so it came out too big and shifted. Here the picture is stretched over the whole surface
+// first and the frame's size becomes the full one: the interface lands where it belongs, sharp.
+void w3_overlay_hook(CPU* c, uint64_t renderer, uint64_t frame, uint64_t info, uint64_t overlay)
+{
+	using namespace rt;
+	if (config.worldW <= 0 || config.worldH <= 0) return;
+	constexpr uint64_t kSurfaces = 0x268, kSurface = 0x140c72fd0ull, kStretch = 0x140bc3fe0ull, kGetDesc = 0x140008910ull, kCreate = 0x140007e90ull;
+	constexpr uint64_t kOverlayForced = 0x142aa3280ull;   // Rendering/ForcedRendererOverlayResolution
+	// the same early exits as the function's own
+	if (guest::load<uint32_t>(info + 0x810) == 1 || guest::load<uint8_t>(info + 0xb308) != 0) return;
+	if (!(uint8_t)overlay && (!guest::load<uint64_t>(info) || !guest::load<uint8_t>(info + 0x814))) return;
+	uint32_t w = guest::load<uint32_t>(info + kWidth), h = guest::load<uint32_t>(info + kHeight);
+	uint32_t W = guest::load<uint32_t>(frame + 0xb420), H = guest::load<uint32_t>(frame + 0xb424);
+	if (w != (uint32_t)config.worldW || h != (uint32_t)config.worldH || W <= w || H <= h) return;
+	static bool failed = false, told = false;
+	static uint32_t tex = 0, texW = 0, texH = 0;
+	alignas(16) static uint32_t surface[4], desc[32], made[4];
+	alignas(16) static int32_t from[4], to[4];
+	auto at = [](void* p) { return (uint64_t)(uintptr_t)p; };
+	if (failed) return;
+	uint64_t surfaces = guestCall(c, guest::load<uint64_t>(guest::load<uint64_t>(renderer) + kSurfaces), {renderer});
+	guestCall(c, kSurface, {surfaces, at(surface), 0x13});
+	if (!surface[0]) return;
+	guestCall(c, kGetDesc, {at(surface), at(desc)});       // [1] width, [2] height, [4] usage flags
+	bool fits = desc[1] >= W && desc[2] >= H;
+	if (fits && (!tex || texW != desc[1] || texH != desc[2]))   // (a changed size happens once or twice a run: the old one is kept)
+	{
+		texW = desc[1]; texH = desc[2];
+		desc[4] = 1;                                         // render target and shader resource
+		guestCall(c, kCreate, {at(made), at(desc), 1, 0});
+		tex = made[0];
+	}
+	if (!fits || !tex)
+	{
+		failed = true;
+		guest::store<uint8_t>(kOverlayForced, 1);            // the interface at the world's size: soft, but in its place
+		log("world resolution: the picture can not be stretched before the interface (surface %ux%u for %ux%u, texture %u): the interface goes to the world's size", desc[1], desc[2], W, H, tex);
+		return;
+	}
+	made[0] = tex;
+	from[0] = from[1] = 0; from[2] = (int32_t)w; from[3] = (int32_t)h;
+	to[0] = to[1] = 0; to[2] = (int32_t)W; to[3] = (int32_t)H;
+	guestCall(c, kStretch, {renderer, at(surface), at(from), at(made), at(to)});
+	guestCall(c, kStretch, {renderer, at(made), at(to), at(surface), at(to)});   // equal rectangles: a plain copy
+	guest::store<uint32_t>(info + kWidth, W);
+	guest::store<uint32_t>(info + kHeight, H);
+	if (!told) { told = true; log("world resolution: the picture %ux%u is stretched to %ux%u before the interface is drawn", w, h, W, H); }
+}
+
 // on the game's render thread, before each view is drawn; frame: its description
 void w3_frame_hook(uint64_t rdx)
 {

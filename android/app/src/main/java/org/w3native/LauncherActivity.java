@@ -248,7 +248,7 @@ public class LauncherActivity extends Activity {
         driverValue.setGravity(Gravity.END);
         drvRow.addView(driverValue);
         toggleRow(pg, "USE TURNIP", "Off: the system Vulkan driver", "turnip", true);
-        fpsValue = chooserRow(pg, "FRAME LIMIT", "Even frame times instead of a wandering rate (40: smooth on a 120 Hz screen)",
+        fpsValue = chooserRow(pg, "FRAME LIMIT", "Even frame times instead of a wandering rate. 30 and 60 are the smoothest; 40 and 45 are less even while Android keeps the screen at 60 Hz",
                 d -> setFps((fpsIndex() + d + FPS.length) % FPS.length),
                 () -> { List<String> n = new ArrayList<>(); for (int v : FPS) n.add(v == 0 ? "OFF" : v + " FPS"); pickFrom("FRAME LIMIT", n, fpsIndex(), i -> { setFps(i); bump(fpsValue); }); });
         setFps(fpsIndex());

@@ -1826,6 +1826,8 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 					one += fmt("\tif (!w3_object_ok(%s, 0x%llxull)) goto %s;\n", gd.reg, (unsigned long long)va, lab(gd.to).c_str());
 			// the renderer's "draw one view" (runtime/gpustage64.cpp)
 			if (va == 0x140c1cab0ull && entry == va && opt.emit) one += "\tw3_frame_hook(rdx);\n";
+			// what is drawn over the finished 3D picture: the interface (runtime/gpustage64.cpp)
+			if (va == 0x140c23040ull && entry == va && opt.emit) one += "\tw3_overlay_hook(c, rcx, rdx, r8, r9);\n";
 			// the collector's root set: an object must not be destroyed while in it (runtime/dispatch64.cpp)
 			if (va == 0x1400785c0ull && entry == va && opt.emit) one += "\tw3_root_hook(rdx, rsp);\n";
 			if (va == 0x1400781c0ull && entry == va && opt.emit) one += "\tw3_unregister_hook(c, rdx);\n";
