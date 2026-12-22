@@ -7,6 +7,7 @@
 //    scaled up, the interface stays at the game's resolution. The variable is marked as not read from the settings
 //    files, so it is set in memory.
 //  - RENDER LOAD: some stages are left out for good.
+//  - RENDER LOAD also slows down the environment probes (w3_skip).
 //  - GPU STAGE TEST: each stage is switched off for a few seconds while the player stands still and the GPU's work per
 //    frame is compared with the frames before and after: what each stage of this scene costs, on this phone.
 #include "rt64.h"
@@ -25,18 +26,16 @@ namespace
 constexpr uint64_t kFlags = 0xb30a, kWidth = 0x818, kHeight = 0x81c;
 using Clock = std::chrono::steady_clock;
 
-// name, show flag (or -1), a config variable's byte (or 0), the value while tested
-struct Stage { const char* name; int flag; uint64_t var; uint8_t value; };
+// name, show flag (or -1), a call left out (w3_skip's id, or 0). The whole frame was measured on 22.12 (Lighting 33%,
+// Foliage 14, Refraction 10, Terrain 8.5, Shadows 8, ...: the project's notes); now the parts of the lighting.
+struct Stage { const char* name; int flag; int skip; uint8_t value; };
 const Stage stages[] = {
-	{"Shadows (all)", 7, 0, 0}, {"SpeedTreeShadows", 70, 0, 0}, {"HiResEntityShadows", 81, 0, 0},
-	{"Terrain", 10, 0, 0}, {"Foliage (trees and grass)", 11, 0, 0}, {"GenericGrass", 147, 0, 0},
-	{"GeometryStatic", 206, 0, 0}, {"GeometrySkinned", 205, 0, 0}, {"Decals", 35, 0, 0}, {"DynamicDecals", 169, 0, 0},
-	{"Stripes", 175, 0, 0}, {"HairAndFur", 203, 0, 0}, {"Lighting", 36, 0, 0}, {"Lights", 9, 0, 0},
-	{"DistantLights", 105, 0, 0}, {"CameraLights", 222, 0, 0}, {"Emissive", 30, 0, 0}, {"LocalReflections", 189, 0, 0},
-	{"Refraction", 38, 0, 0}, {"ForwardPass", 204, 0, 0}, {"Particles", 16, 0, 0}, {"Skybox", 221, 0, 0},
-	{"Flares", 47, 0, 0}, {"Fog", -1, 0x142aa3788ull, 0}, {"PostProcess (all)", 12, 0, 0},
+	{"Lighting (all)", 36, 0, 0}, {"environment probes", -1, 1, 0}, {"sun shadow mask", -1, 2, 0},
+	{"half size shadow pass", -1, 3, 0}, {"half size pass scaled up", -1, 4, 0}, {"tile classification", -1, 5, 0},
+	{"lighting compute", -1, 6, 0}, {"lamp volumes", -1, 7, 0}, {"one compute for all lamps", 225, 0, 0},
+	{"Shadows (all)", 7, 0, 0}, {"Refraction", 38, 0, 0},
 };
-constexpr int kPasses = 1;
+constexpr int kPasses = 2;
 constexpr int kStages = sizeof stages / sizeof stages[0];
 
 // RENDER LOAD in the launcher: what the test of 22.12 found costly and hard to miss (% of the GPU's work in a village
@@ -55,6 +54,7 @@ struct Phase { int stage; double busy = 0, mhz = 0, fps = 0, work = 0; };   // s
 std::atomic<int> active{-1};          // the stage switched off now
 std::atomic<bool> testing{false};
 std::atomic<uint64_t> worldFrames{0};
+int applied = -1;                     // the stage switched off in this frame (render thread)
 
 bool readNum(const char* p, long& v)
 {
@@ -105,7 +105,7 @@ void testThread()
 	testing = true;
 	for (int pass = 1; pass <= kPasses; pass++)
 	{
-		log("stage test: pass %d of %d begins (%d stages, ~3.5 minutes): stand still, do not turn the camera", pass, kPasses, kStages);
+		log("stage test: pass %d of %d begins (%d stages, ~1.5 minutes): stand still, do not turn the camera", pass, kPasses, kStages);
 		std::vector<Phase> ph;
 		for (int i = 0; i < kStages; i++)
 		{
@@ -151,6 +151,31 @@ void startGpuStages()
 {
 	if (config.stageTest) std::thread(testThread).detach();
 }
+}
+
+// Asked before some calls of the lighting (the lifter's list of skips), on the render thread: leave this one out?
+//
+// The environment probes (id 1, f_140c680c0; arg: their manager) give the ambient light and the reflections. The engine
+// relights all of them round and round, a step in every frame, for a sun that moves a little: for RENDER LOAD LIGHT and
+// MINIMUM the step runs in every 3rd or 6th frame. Its clock is its own (the time since the last step), so nothing but
+// the pace changes. A probe not ready yet (a new place) gets every frame, as before. Slots: 7 of 0x1b0 bytes at
+// [manager + 0x5c]; +4: in use, +5: ready.
+bool w3_skip(int id, uint64_t arg)
+{
+	using namespace rt;
+	if (testing.load(std::memory_order_relaxed)) return applied >= 0 && stages[applied].skip == id;
+	if (id != 1 || config.stageTest || config.renderLevel <= 0) return false;
+	static uint32_t frame = 0, left = 0, steps = 0;
+	bool urgent = !guest::load<uint8_t>(arg + 0xb51c) || guest::load<uint8_t>(arg + 0xb51d) || guest::load<uint8_t>(arg + 0xb51e) || guest::load<uint8_t>(arg + 0xb51f);
+	uint64_t slots = guest::load<uint64_t>(arg + 0x5c);
+	if (!slots) return false;
+	for (int i = 0; i < 7 && !urgent; i++)
+		urgent = guest::load<uint8_t>(slots + 0x1b0ull * i + 4) && !guest::load<uint8_t>(slots + 0x1b0ull * i + 5);
+	frame++;
+	bool skip = !urgent && frame % (config.renderLevel == 1 ? 3 : 6) != 0;
+	(skip ? left : steps)++;
+	if (left + steps == 1800 || (left + steps) % 18000 == 0) log("environment probes: a step in %u frames, left out in %u", steps, left);
+	return skip;
 }
 
 // WORLD RESOLUTION, the second half. At the entry of f_140c23040 (the interface drawn over the finished picture): the
@@ -234,14 +259,10 @@ void w3_frame_hook(uint64_t rdx)
 	{
 		for (const Light& l : lights) if (config.renderLevel >= l.level) guest::store<uint8_t>(frame + kFlags + l.flag, 0);
 	}
-	if (!testing.load(std::memory_order_relaxed)) return;
-	static int applied = -1;
-	static uint8_t varWas = 0;
+	if (!testing.load(std::memory_order_relaxed)) { applied = -1; return; }
 	int a = active.load(std::memory_order_relaxed);
 	if (a != applied)
 	{
-		if (applied >= 0 && stages[applied].var) guest::store<uint8_t>(stages[applied].var, varWas);
-		if (a >= 0 && stages[a].var) { varWas = guest::load<uint8_t>(stages[a].var); guest::store<uint8_t>(stages[a].var, stages[a].value); }
 		if (a >= 0 && stages[a].flag >= 0 && guest::load<uint8_t>(frame + kFlags + stages[a].flag) == 0)
 			log("stage test: %s was off already", stages[a].name);
 		// a frame description used again would keep the stage before switched off: seen as 0 here

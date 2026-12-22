@@ -1796,6 +1796,17 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 
 	std::set<uint64_t> labels;
 	for (auto& [va, i] : code) for (uint64_t s : i.succ) labels.insert(s);
+	// calls of the renderer's lighting that can be left out (runtime/gpustage64.cpp: w3_skip)
+	static const struct { uint64_t at, to; int id; const char* arg; } skips[] = {
+		{0x140c1fd9bull, 0x140c1fda0ull, 1, "rcx"},   // the environment probes' step
+		{0x140c3ad40ull, 0x140c3ad45ull, 2, "0"},     // the sun's shadow mask, full size
+		{0x140c3af81ull, 0x140c3af84ull, 3, "0"},     // a compute pass at half size (shadow and SSAO)
+		{0x140c3b16aull, 0x140c3b16full, 4, "0"},     // ... scaled up
+		{0x140c3b231ull, 0x140c3b234ull, 5, "0"},     // the tiles' classification
+		{0x140c3b497ull, 0x140c3b49aull, 6, "0"},     // the lighting itself
+		{0x140c3b535ull, 0x140c3bba4ull, 7, "0"},     // the lamps' volumes
+	};
+	for (auto& sk : skips) if (code.count(sk.at) && code.count(sk.to)) labels.insert(sk.to);
 	for (auto& [va, i] : code)
 		if (i.id == X86_INS_CALL && i.x.op_count == 1 && i.x.operands[0].type == X86_OP_IMM) res.calls.push_back((uint64_t)i.x.operands[0].imm);
 
@@ -1824,6 +1835,8 @@ Result liftFunction(Reader& r, uint64_t entry, const Options& opt)
 			for (auto& gd : guards)
 				if (va == gd.at && labels.count(gd.to) && opt.emit)
 					one += fmt("\tif (!w3_object_ok(%s, 0x%llxull)) goto %s;\n", gd.reg, (unsigned long long)va, lab(gd.to).c_str());
+			for (auto& sk : skips)
+				if (va == sk.at && code.count(sk.to) && opt.emit) one += fmt("\tif (w3_skip(%d, %s)) goto %s;\n", sk.id, sk.arg, lab(sk.to).c_str());
 			// the renderer's "draw one view" (runtime/gpustage64.cpp)
 			if (va == 0x140c1cab0ull && entry == va && opt.emit) one += "\tw3_frame_hook(rdx);\n";
 			// what is drawn over the finished 3D picture: the interface (runtime/gpustage64.cpp)
