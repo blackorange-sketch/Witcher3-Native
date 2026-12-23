@@ -269,7 +269,7 @@ public class LauncherActivity extends Activity {
         logRow.addView(show);
         toggleRow(pg, "PROFILER", "Every 20 s the log gets the frame rate and where the game spends its time (costs a little speed)", "profile", false);
         toggleRow(pg, "FAST CORES ONLY", "Game threads stay off the slow CPU cores and the frame's threads go first (fewer stutters)", "bigcores", true);
-        toggleRow(pg, "GPU STAGE TEST", "For one run: stand still in the world for 5 minutes; parts of the lighting vanish in turn and w3.log gets what each costs the GPU", "stagetest", false);
+        toggleRow(pg, "GPU STAGE TEST", "For one run: stand still in the world for 5 minutes; parts of the lighting vanish in turn and w3.log gets what each costs the GPU; w3shaders.log gets one frame and its shaders", "stagetest", false);
         toggleRow(pg, "GPU DIAGNOSTICS", "Turnip's performance warnings into w3native/mesa.log (slower; for bug reports)", "gpudiag", false);
         toggleRow(pg, "ONE CPU CORE", "Diagnosis: the whole game on one core (slow). If crashes stop with it, they come from threads", "onecore", false);
 

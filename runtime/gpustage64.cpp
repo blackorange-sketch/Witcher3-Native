@@ -11,6 +11,7 @@
 //  - GPU STAGE TEST: each stage is switched off for a few seconds while the player stands still and the GPU's work per
 //    frame is compared with the frames before and after: what each stage of this scene costs, on this phone.
 #include "rt64.h"
+#include "shaderdump64.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -33,7 +34,7 @@ const Stage stages[] = {
 	{"Lighting (all)", 36, 0, 0}, {"environment probes", -1, 1, 0}, {"sun shadow mask", -1, 2, 0},
 	{"half size shadow pass", -1, 3, 0}, {"half size pass scaled up", -1, 4, 0}, {"tile classification", -1, 5, 0},
 	{"lighting compute", -1, 6, 0}, {"lamp volumes", -1, 7, 0}, {"one compute for all lamps", 225, 0, 0},
-	{"Shadows (all)", 7, 0, 0}, {"Refraction", 38, 0, 0},
+	{"tessellated surfaces", -1, 9, 0}, {"Shadows (all)", 7, 0, 0}, {"Refraction", 38, 0, 0},
 };
 constexpr int kPasses = 2;
 constexpr int kStages = sizeof stages / sizeof stages[0];
@@ -54,7 +55,7 @@ struct Phase { int stage; double busy = 0, mhz = 0, fps = 0, work = 0; };   // s
 std::atomic<int> active{-1};          // the stage switched off now
 std::atomic<bool> testing{false};
 std::atomic<uint64_t> worldFrames{0};
-int applied = -1;                     // the stage switched off in this frame (render thread)
+std::atomic<int> applied{-1};                     // the stage switched off in this frame (render thread)
 
 bool readNum(const char* p, long& v)
 {
@@ -102,6 +103,8 @@ void testThread()
 		std::this_thread::sleep_for(std::chrono::seconds(1));
 		good = gpuNow(busy, mhz) && busy >= 35 && worldFrames.load() > f + 5 ? good + 1 : 0;
 	}
+	shaderdump::capture();   // one whole frame and its shaders, before anything is switched off
+	std::this_thread::sleep_for(std::chrono::seconds(3));
 	testing = true;
 	for (int pass = 1; pass <= kPasses; pass++)
 	{
@@ -147,6 +150,12 @@ void testThread()
 }
 }
 
+bool gpuStageSkips(int id)
+{
+	int a = applied.load(std::memory_order_relaxed);
+	return testing.load(std::memory_order_relaxed) && a >= 0 && stages[a].skip == id;
+}
+
 void startGpuStages()
 {
 	if (config.stageTest) std::thread(testThread).detach();
@@ -163,7 +172,8 @@ void startGpuStages()
 bool w3_skip(int id, uint64_t arg)
 {
 	using namespace rt;
-	if (testing.load(std::memory_order_relaxed)) return applied >= 0 && stages[applied].skip == id;
+	if (config.stageTest && id >= 2) shaderdump::section(id);
+	if (testing.load(std::memory_order_relaxed)) return gpuStageSkips(id);
 	if (id != 1 || config.stageTest || config.renderLevel <= 0) return false;
 	static uint32_t frame = 0, left = 0, steps = 0;
 	bool urgent = !guest::load<uint8_t>(arg + 0xb51c) || guest::load<uint8_t>(arg + 0xb51d) || guest::load<uint8_t>(arg + 0xb51e) || guest::load<uint8_t>(arg + 0xb51f);
@@ -255,6 +265,7 @@ void w3_frame_hook(uint64_t rdx)
 	if ((w != lw || h != lh) && told < 12) { told++; lw = w; lh = h; log("a view is drawn at %ux%u", w, h); }
 	if (w <= h || w > 8192) return;   // not the player's view (environment probes are square)
 	worldFrames.fetch_add(1, std::memory_order_relaxed);
+	if (config.stageTest) shaderdump::frameStart();
 	if (config.renderLevel > 0 && !config.stageTest)
 	{
 		for (const Light& l : lights) if (config.renderLevel >= l.level) guest::store<uint8_t>(frame + kFlags + l.flag, 0);
