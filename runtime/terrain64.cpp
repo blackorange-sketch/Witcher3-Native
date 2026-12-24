@@ -65,13 +65,20 @@ void createPixel(CPU* c, uint64_t addr)
 {
 	uint64_t code = arg(c, 1), n = arg(c, 2);
 	std::string fixed;
-	if (code && n > 8000 && n < (1u << 20) && dxbcfix::mergeTerrainCells(std::string((const char*)guest::host(code), n), fixed))
+	const char* what = nullptr;
+	if (code && n > 8000 && n < (1u << 20))
+	{
+		std::string bytes((const char*)guest::host(code), n);
+		if (dxbcfix::mergeTerrainCells(bytes, fixed)) what = "ground: equal materials are read once";
+		else if (dxbcfix::earlyShadowFilter(bytes, fixed)) what = "sun shadow mask: wholly lit and wholly dark pixels take fewer samples";
+	}
+	if (what)
 	{
 		c->r[RDX] = (uint64_t)(uintptr_t)fixed.data();
 		c->r[R8] = fixed.size();
 		next(c, addr);
-		if ((int32_t)c->r[RAX] >= 0) { rt::log("ground: a pixel shader (%u bytes) reads equal materials once", (unsigned)n); return; }
-		rt::log("ground: the changed pixel shader was refused (%08x)", (unsigned)c->r[RAX]);
+		if ((int32_t)c->r[RAX] >= 0) { rt::log("%s (a pixel shader of %u bytes)", what, (unsigned)n); return; }
+		rt::log("a changed pixel shader was refused (%08x)", (unsigned)c->r[RAX]);
 		c->r[RDX] = code;
 		c->r[R8] = n;
 	}

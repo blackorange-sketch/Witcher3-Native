@@ -13,6 +13,10 @@ uint64_t hash(const void* p, size_t n);
 // a pixel, though the 4 cells are mostly the same material. Cells that are equal are put together, and a cell that
 // has no (or next to no) weight is not sampled. False: another shader.
 bool mergeTerrainCells(const std::string& in, std::string& out, float least = 0.04f);
+// The sun's shadow mask filters every pixel with 13 (or 27) shadow map samples, though most pixels are wholly lit or
+// wholly in shadow. The first samples (the middle and the outermost ones) decide: if they agree, the rest is left out.
+// False: another shader.
+bool earlyShadowFilter(const std::string& in, std::string& out);
 // The terrain's vertex, hull and domain shaders as one vertex shader, for a tessellation factor of 1 (which this
 // kind of patch rounds to 2x2 squares). Made from the domain shader; its inputs: POSITION, TESS_PATCH_SIZE,
 // TESS_PATCH_BIAS as the original vertex shader's, and TESS_DOMAIN (the place in the patch, 0..1).

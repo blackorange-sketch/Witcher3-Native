@@ -102,7 +102,7 @@ std::string join(const std::vector<Chunk>& chunks)
 enum Op : uint32_t
 {
 	ADD = 0, AND = 1, DIV = 14, DP4 = 17, ELSE = 18, ENDIF = 21, FRC = 26, FTOI = 27, IF = 31, IEQ = 32, ILT = 34, LD = 45, LT = 49, MAD = 50, CUSTOMDATA = 53, MOV = 54, MOVC = 55, MUL = 56,
-	RESINFO = 61, RET = 62, ROUND_Z = 67, SAMPLE_D = 73, DCL_RESOURCE = 88, DCL_CB = 89, DCL_SAMPLER = 90, DCL_INPUT = 95, DCL_INPUT_PS = 98, DCL_OUTPUT = 101, DCL_OUTPUT_SIV = 103, DCL_TEMPS = 104,
+	RESINFO = 61, RET = 62, ROUND_Z = 67, SAMPLE_C_LZ = 71, SAMPLE_D = 73, DCL_RESOURCE = 88, DCL_CB = 89, DCL_SAMPLER = 90, DCL_INPUT = 95, DCL_INPUT_PS = 98, DCL_OUTPUT = 101, DCL_OUTPUT_SIV = 103, DCL_TEMPS = 104,
 	DCL_GLOBAL_FLAGS = 106, EQ = 24, DCL_CP_COUNT = 147, DCL_TESS_DOMAIN = 149,
 };
 enum : uint32_t { T_TEMP = 0, T_INPUT = 1, T_IMM = 4, T_RESOURCE = 7, T_CONTROL_POINT = 25, T_PATCH_CONSTANT = 27, T_DOMAIN = 28 };
@@ -300,6 +300,101 @@ bool mergeTerrainCells(const std::string& in, std::string& out, float least)
 			res.push_back(ins(DIV, [&](Tokens& t) { dst(t, W, 15); src(t, W, "xyzw"); src(t, same, "xxxx"); }));
 			for (int c = 0; c < 4; c++) res.push_back(ins(MOV, [&](Tokens& t) { dst(t, w[c].r, 1u << w[c].c); src(t, W, splat[c]); }));
 		}
+		ch.data = assemble(version, res);
+		out = join(chunks);
+		return true;
+	}
+	return false;
+}
+
+bool earlyShadowFilter(const std::string& in, std::string& out)
+{
+	std::vector<Chunk> chunks;
+	if (!split(in, chunks)) return false;
+	for (Chunk& ch : chunks)
+	{
+		if (ch.tag != tag("SHEX")) continue;
+		uint32_t version;
+		std::vector<Ins> code;
+		if (!parse(ch.data, version, code) || version >> 16 != 0) return false;
+		size_t temps = 0;
+		for (size_t i = 0; i < code.size(); i++) if (code[i].op == DCL_TEMPS) temps = i;
+		if (!temps) return false;
+		uint32_t n = code[temps].t[1], found = 0;
+		code[temps].t[1] = n + 1;
+		Reg test = temp(n);
+
+		std::vector<Ins> res(code.begin(), code.begin() + temps + 1);
+		std::vector<Operand> o, q;
+		for (size_t i = temps + 1; i < code.size();)
+		{
+			if (code[i].op != SAMPLE_C_LZ) { res.push_back(code[i++]); continue; }
+			// the middle sample into the sum; then for each of the others: the depth (mad), the place (mad: register,
+			// radius * offset + middle), once its layer (mov), the sample, the addition
+			if (!operands(code[i], o) || o[0].type != T_TEMP) return false;
+			uint32_t sum = o[0].index[0], sumMask = maskOf(o[0]);
+			struct Tap { size_t at, len; float x, y; };
+			std::vector<Tap> taps;
+			std::vector<Ins> layer;
+			size_t at = i + 1;
+			while (at + 4 < code.size() && code[at].op == MAD && code[at + 1].op == MAD)
+			{
+				size_t s = at + 2;
+				if (code[s].op == MOV && taps.empty()) { layer.push_back(code[s]); s++; }
+				if (code[s].op != SAMPLE_C_LZ || code[s + 1].op != ADD || !operands(code[at + 1], q) || q.size() != 4 || q[2].type != T_IMM || q[2].len != 5) return false;
+				Tap t{at, s + 2 - at, 0, 0};
+				memcpy(&t.x, &code[at + 1].t[q[2].at + 1], 4);
+				memcpy(&t.y, &code[at + 1].t[q[2].at + 2], 4);
+				taps.push_back(t);
+				at = s + 2;
+			}
+			if ((taps.size() != 12 && taps.size() != 26) || layer.size() != 1) return false;
+			auto emit = [&](const Tap& t) { for (size_t k = t.at; k < t.at + t.len; k++) if (code[k].op != MOV) res.push_back(code[k]); };
+			// the last one stays last: it reuses registers and leaves the sum where the code after it looks
+			Tap last = taps.back();
+			taps.pop_back();
+			size_t firsts = taps.size() > 20 ? 7 : 5;
+			std::vector<Tap> chosen;
+			while (chosen.size() < firsts)
+			{
+				size_t best = 0;
+				float far = -1;
+				for (size_t k = 0; k < taps.size(); k++)
+				{
+					float d = chosen.empty() ? taps[k].x * taps[k].x + taps[k].y * taps[k].y : 100;
+					for (const Tap& c : chosen) { float dx = taps[k].x - c.x, dy = taps[k].y - c.y; d = dx * dx + dy * dy < d ? dx * dx + dy * dy : d; }
+					if (d > far) { far = d; best = k; }
+				}
+				chosen.push_back(taps[best]);
+				taps.erase(taps.begin() + best);
+			}
+			// each adds to the same sum
+			for (const auto* v : {&chosen, &taps})
+				for (const Tap& t : *v) { if (!operands(code[t.at + t.len - 1], q) || q[0].index[0] != sum || maskOf(q[0]) != sumMask) return false; }
+			if (!operands(code[last.at + last.len - 1], q) || q[0].type != T_TEMP) return false;
+			Reg end = temp(q[0].index[0]);
+			uint32_t endMask = maskOf(q[0]);
+			int c = 0;
+			while (!(sumMask >> c & 1)) c++;
+
+			res.push_back(code[i]);
+			for (auto& l : layer) res.push_back(l);
+			for (const Tap& t : chosen) emit(t);
+			float k = (float)(firsts + 1), all = (float)(taps.size() + firsts + 2);
+			// 0 < sum < k: they do not agree
+			res.push_back(ins(LT, [&](Tokens& t) { dst(t, test, 1); immf(t, .001f, .001f, .001f, .001f); src(t, temp(sum), splat[c]); }));
+			res.push_back(ins(LT, [&](Tokens& t) { dst(t, test, 2); src(t, temp(sum), splat[c]); immf(t, k - .001f, k - .001f, k - .001f, k - .001f); }));
+			res.push_back(ins(AND, [&](Tokens& t) { dst(t, test, 1); src(t, test, "xxxx"); src(t, test, "yyyy"); }));
+			res.push_back(ins(IF, [&](Tokens& t) { src(t, test, "xxxx"); }, kNonZero));
+			for (const Tap& t : taps) emit(t);
+			emit(last);
+			res.push_back(simple(ELSE));
+			res.push_back(ins(MUL, [&](Tokens& t) { dst(t, end, endMask); src(t, temp(sum), splat[c]); immf(t, all / k, all / k, all / k, all / k); }));
+			res.push_back(simple(ENDIF));
+			found++;
+			i = at;
+		}
+		if (found != 2) return false;
 		ch.data = assemble(version, res);
 		out = join(chunks);
 		return true;
