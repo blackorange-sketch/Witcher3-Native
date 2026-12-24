@@ -27,6 +27,7 @@
 #include "wsi64.h"
 #include "pacelevel.h"
 #include "shaderdump64.h"
+#include "terrain64.h"
 
 using namespace rt;
 
@@ -479,11 +480,19 @@ void registerFactory(uint64_t f)
 static const char* const ctxNames[] = {"QueryInterface", "AddRef", "Release", "GetDevice", "GetPrivateData", "SetPrivateData", "SetPrivateDataInterface", "VSSetConstantBuffers", "PSSetShaderResources", "PSSetShader", "PSSetSamplers", "VSSetShader", "DrawIndexed", "Draw", "Map", "Unmap", "PSSetConstantBuffers", "IASetInputLayout", "IASetVertexBuffers", "IASetIndexBuffer", "DrawIndexedInstanced", "DrawInstanced", "GSSetConstantBuffers", "GSSetShader", "IASetPrimitiveTopology", "VSSetShaderResources", "VSSetSamplers", "Begin", "End", "GetData", "SetPredication", "GSSetShaderResources", "GSSetSamplers", "OMSetRenderTargets", "OMSetRenderTargetsAndUnorderedAccessViews", "OMSetBlendState", "OMSetDepthStencilState", "SOSetTargets", "DrawAuto", "DrawIndexedInstancedIndirect", "DrawInstancedIndirect", "Dispatch", "DispatchIndirect", "RSSetState", "RSSetViewports", "RSSetScissorRects", "CopySubresourceRegion", "CopyResource", "UpdateSubresource", "CopyStructureCount", "ClearRenderTargetView", "ClearUnorderedAccessViewUint", "ClearUnorderedAccessViewFloat", "ClearDepthStencilView", "GenerateMips", "SetResourceMinLOD", "GetResourceMinLOD", "ResolveSubresource", "ExecuteCommandList", "HSSetShaderResources", "HSSetShader", "HSSetSamplers", "HSSetConstantBuffers", "DSSetShaderResources", "DSSetShader", "DSSetSamplers", "DSSetConstantBuffers", "CSSetShaderResources", "CSSetUnorderedAccessViews", "CSSetShader", "CSSetSamplers", "CSSetConstantBuffers", "VSGetConstantBuffers", "PSGetShaderResources", "PSGetShader", "PSGetSamplers", "VSGetShader", "PSGetConstantBuffers", "IAGetInputLayout", "IAGetVertexBuffers", "IAGetIndexBuffer", "GSGetConstantBuffers", "GSGetShader", "IAGetPrimitiveTopology", "VSGetShaderResources", "VSGetSamplers", "GetPredication", "GSGetShaderResources", "GSGetSamplers", "OMGetRenderTargets", "OMGetRenderTargetsAndUnorderedAccessViews", "OMGetBlendState", "OMGetDepthStencilState", "SOGetTargets", "RSGetState", "RSGetViewports", "RSGetScissorRects", "HSGetShaderResources", "HSGetShader", "HSGetSamplers", "HSGetConstantBuffers", "DSGetShaderResources", "DSGetShader", "DSGetSamplers", "DSGetConstantBuffers", "CSGetShaderResources", "CSGetUnorderedAccessViews", "CSGetShader", "CSGetSamplers", "CSGetConstantBuffers", "ClearState", "Flush", "GetType", "GetContextFlags", "FinishCommandList"};
 static const char* const devNames[] = {"QueryInterface", "AddRef", "Release", "CreateBuffer", "CreateTexture1D", "CreateTexture2D", "CreateTexture3D", "CreateShaderResourceView", "CreateUnorderedAccessView", "CreateRenderTargetView", "CreateDepthStencilView", "CreateInputLayout", "CreateVertexShader", "CreateGeometryShader", "CreateGeometryShaderWithStreamOutput", "CreatePixelShader", "CreateHullShader", "CreateDomainShader", "CreateComputeShader", "CreateClassLinkage", "CreateBlendState", "CreateDepthStencilState", "CreateRasterizerState", "CreateSamplerState", "CreateQuery", "CreatePredicate", "CreateCounter", "CreateDeferredContext", "OpenSharedResource", "CheckFormatSupport", "CheckMultisampleQualityLevels", "CheckCounterInfo", "CheckCounter", "CheckFeatureSupport", "GetPrivateData", "SetPrivateData", "SetPrivateDataInterface", "GetFeatureLevel", "GetCreationFlags", "GetDeviceRemovedReason", "GetImmediateContext", "SetExceptionMode", "GetExceptionMode"};
 
-// the stage test's frame capture (shaderdump64.cpp); without that option it asks for nothing
-void captureMethods(uint64_t obj, const char* const* names, int n, hostcall::Handler (*want)(const char*))
+// the ground's cheaper shaders (terrain64.cpp) and the stage test's frame capture (shaderdump64.cpp): handlers for the
+// methods they ask for (none without their options), one going through the other where both want a method
+using Want = hostcall::Handler (*)(const char*);
+void captureMethods(uint64_t obj, const char* const* names, int n, Want ground, Want dump)
 {
 	uint64_t vt = guest::load<uint64_t>(obj);
-	for (int i = 0; i < n; i++) if (hostcall::Handler h = want(names[i])) hostcall::addSpecial(guest::load<uint64_t>(vt + 8 * i), h);
+	for (int i = 0; i < n; i++)
+	{
+		uint64_t addr = guest::load<uint64_t>(vt + 8 * i);
+		hostcall::Handler g = ground(names[i]), d = dump(names[i]);
+		if (g && d) terrain::chain(addr, d);
+		if (g || d) hostcall::addSpecial(addr, g ? g : d);
+	}
 }
 
 // ID3D11Device::CreateDeferredContext (27): deferred contexts are another class, with their own float methods
@@ -491,7 +500,7 @@ void createDeferredContext(CPU* c, uint64_t addr)
 {
 	using F = int32_t (*)(uint64_t, uint32_t, uint64_t);
 	int32_t hr = ((F)(uintptr_t)addr)(arg(c, 0), (uint32_t)arg(c, 1), arg(c, 2));
-	if (hr >= 0 && arg(c, 2)) { hostcall::registerContext(guest::load<uint64_t>(arg(c, 2))); nameVtable(guest::load<uint64_t>(arg(c, 2)), "dctx.", ctxNames, 115); captureMethods(guest::load<uint64_t>(arg(c, 2)), ctxNames, 115, shaderdump::contextMethod); }
+	if (hr >= 0 && arg(c, 2)) { hostcall::registerContext(guest::load<uint64_t>(arg(c, 2))); nameVtable(guest::load<uint64_t>(arg(c, 2)), "dctx.", ctxNames, 115); captureMethods(guest::load<uint64_t>(arg(c, 2)), ctxNames, 115, terrain::contextMethod, shaderdump::contextMethod); }
 	c->r[RAX] = (uint32_t)hr;
 }
 void registerDevice(uint64_t dev, uint64_t ctx)
@@ -500,8 +509,8 @@ void registerDevice(uint64_t dev, uint64_t ctx)
 	hostcall::registerContext(ctx);
 	if (dev) nameVtable(dev, "dev.", devNames, 43);
 	if (ctx) nameVtable(ctx, "ctx.", ctxNames, 115);
-	if (dev) captureMethods(dev, devNames, 43, shaderdump::deviceMethod);
-	if (ctx) captureMethods(ctx, ctxNames, 115, shaderdump::contextMethod);
+	if (dev) captureMethods(dev, devNames, 43, terrain::deviceMethod, shaderdump::deviceMethod);
+	if (ctx) captureMethods(ctx, ctxNames, 115, terrain::contextMethod, shaderdump::contextMethod);
 }
 
 void createFactory(CPU* c, const char* name)

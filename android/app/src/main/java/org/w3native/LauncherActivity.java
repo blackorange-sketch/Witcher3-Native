@@ -242,6 +242,7 @@ public class LauncherActivity extends Activity {
                 d -> setTess((prefs.getInt("tess", 0) + d + TESS.length) % TESS.length),
                 () -> pickFrom("TESSELLATION", java.util.Arrays.asList(TESS), prefs.getInt("tess", 0), i -> { setTess(i); bump(tessValue); }));
         setTess(prefs.getInt("tess", 0));
+        toggleRow(pg, "LIGHT GROUND", "The ground's shader reads equal materials once instead of 4 times; with TESSELLATION OFF the ground is also drawn without the tessellation stages. The picture should stay the same", "lightground", true);
         LinearLayout drvRow = optionRow(pg, "VULKAN DRIVER  (TURNIP REQUIRED)", "Turnip from <game folder>/w3native/driver (.zip or .so): the phone's own driver lacks what the game needs");
         driverValue = label("", 11, GOLD, condensedBold, 0.05f);
         driverValue.setMaxWidth(dp(120));
@@ -876,6 +877,7 @@ public class LauncherActivity extends Activity {
         i.putExtra("tess", prefs.getInt("tess", 0));
         i.putExtra("worldscale", WORLD_PCT[Math.max(0, Math.min(WORLD_PCT.length - 1, prefs.getInt("world", 0)))]);
         i.putExtra("renderload", prefs.getInt("renderload", 0));
+        i.putExtra("lightground", prefs.getBoolean("lightground", true));
         i.putExtra("stagetest", prefs.getBoolean("stagetest", false));
         i.putExtra("scaler", prefs.getBoolean("scaler", true));
         i.putExtra("fpslimit", prefs.getInt("fpslimit", 0));

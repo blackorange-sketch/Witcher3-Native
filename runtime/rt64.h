@@ -37,6 +37,8 @@ struct Config
 	int worldScale = 100;                   // the 3D view's size, % of the game's resolution (gpustage64.cpp)
 	int worldW = 0, worldH = 0;             // from it, 0: the same
 	int renderLevel = 0;                    // 1, 2: stages of the frame left out (gpustage64.cpp)
+	bool lightGround = true;                // the ground's cheaper shaders (terrain64.cpp)
+	bool noTessellation = false;            // TESSELLATION OFF
 	bool stageTest = false;                 // measure what each stage of a frame costs the GPU
 	int renderW = 0, renderH = 0;           // or exactly (from the launcher's list); 0: the screen's
 

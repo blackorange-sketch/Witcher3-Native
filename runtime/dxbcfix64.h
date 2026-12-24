@@ -1,0 +1,24 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Changes to the game's own compiled shaders (DXBC), made when the game creates them: nothing of the game's code is
+// kept here, a shader is recognised by its shape and rewritten. Pure functions, tested against the originals on a
+// software Vulkan driver (tests/terrain_test.cpp).
+namespace dxbcfix
+{
+uint64_t hash(const void* p, size_t n);
+// The terrain's pixel shader blends the materials of the 4 nearest cells of the control map: 8 to 32 texture samples
+// a pixel, though the 4 cells are mostly the same material. Cells that are equal are put together, and a cell that
+// has no (or next to no) weight is not sampled. False: another shader.
+bool mergeTerrainCells(const std::string& in, std::string& out, float least = 0.04f);
+// The terrain's vertex, hull and domain shaders as one vertex shader, for a tessellation factor of 1 (which this
+// kind of patch rounds to 2x2 squares). Made from the domain shader; its inputs: POSITION, TESS_PATCH_SIZE,
+// TESS_PATCH_BIAS as the original vertex shader's, and TESS_DOMAIN (the place in the patch, 0..1).
+// holes: which patches the hull shader drops: false: those with holes, true: those without. False: another shader.
+bool terrainVertexShader(const std::string& ds, bool holes, std::string& out);
+// The mesh for it: the 4 patch corners the game's vertex buffer holds (x, y each) -> vertices (corner, place in the
+// patch) and indices: 8 triangles a patch around its centre, as the tessellator makes them.
+void terrainGrid(const float corners[8], std::vector<float>& vertices, std::vector<uint16_t>& indices);
+}

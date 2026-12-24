@@ -141,10 +141,13 @@ extern "C" int SDL_main(int argc, char** argv)
 		if (tex == 1) cfg += "d3d11.samplerLodBias = 0.5;d3d11.clampNegativeLodBias = True;d3d11.samplerAnisotropy = 0;";
 		if (tex >= 2) cfg += "d3d11.samplerLodBias = 1.0;d3d11.clampNegativeLodBias = True;d3d11.samplerAnisotropy = 0;";
 		// TESSELLATION (argv[22]): a cap on the factor the game's hull shaders ask for (DXVK clamps it in the shader).
-		// OFF is a factor of 1: every patch stays one or two triangles. The tessellation stages still run.
+		// OFF is a factor of 1; the ground then goes without the tessellation stages (terrain64.cpp), water keeps them.
 		int tess = argc > 22 ? atoi(argv[22]) : 0;
 		if (tess >= 1) cfg += tess == 1 ? "d3d11.maxTessFactor = 8;" : tess == 2 ? "d3d11.maxTessFactor = 4;" : "d3d11.maxTessFactor = 1;";
 		rt::log("tessellation: %s", tess <= 0 ? "as in the game" : tess == 1 ? "factor at most 8" : tess == 2 ? "factor at most 4" : "off (factor 1)");
+		rt::config.noTessellation = tess > 2;
+		rt::config.lightGround = !(argc > 26 && argv[26][0] == '0');   // the launcher's LIGHT GROUND box
+		if (!rt::config.lightGround) rt::log("ground: the game's own shaders");
 		if (!cfg.empty()) setenv("DXVK_CONFIG", cfg.c_str(), 1);
 		rt::log("texture detail: %s", tex == 0 ? "high (as the game sets it)" : tex == 1 ? "medium (LOD bias 0.5, no anisotropy)" : "low (LOD bias 1.0, no anisotropy)");
 	}

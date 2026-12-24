@@ -230,7 +230,8 @@ public class GameActivity extends SDLActivity {
             String.valueOf(getIntent().getIntExtra("tess", 0)),
             String.valueOf(getIntent().getIntExtra("worldscale", 100)),
             getIntent().getBooleanExtra("stagetest", false) ? "1" : "0",
-            String.valueOf(getIntent().getIntExtra("renderload", 0)) };
+            String.valueOf(getIntent().getIntExtra("renderload", 0)),
+            getIntent().getBooleanExtra("lightground", true) ? "1" : "0" };
     }
 
     private static String str(String s) {
