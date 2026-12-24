@@ -22,6 +22,11 @@ bool earlyShadowFilter(const std::string& in, std::string& out);
 // TESS_PATCH_BIAS as the original vertex shader's, and TESS_DOMAIN (the place in the patch, 0..1).
 // holes: which patches the hull shader drops: false: those with holes, true: those without. False: another shader.
 bool terrainVertexShader(const std::string& ds, bool holes, std::string& out);
+// The game's sea waves: an inverse FFT of 512x512 in 20 dispatches (for the rows, then for the columns: a bit-reversed
+// copy and 9 butterfly passes). Ours does each half in one dispatch of 1 x 256 groups: a group is 2 rows, its threads
+// are 64 butterflies of 8 points a row, three rounds through shared memory. In: t0; out: u4 (x: real, y: imaginary part).
+// columns: the second half, which also turns the picture (the game's second copy does).
+std::string waveTransform(bool columns);
 // The mesh for it: the 4 patch corners the game's vertex buffer holds (x, y each) -> vertices (corner, place in the
 // patch) and indices: 8 triangles a patch around its centre, as the tessellator makes them.
 void terrainGrid(const float corners[8], std::vector<float>& vertices, std::vector<uint16_t>& indices);

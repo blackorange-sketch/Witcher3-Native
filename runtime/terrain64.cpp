@@ -232,18 +232,110 @@ void drawInstanced(CPU* c, uint64_t addr)
 	if (ready.load(std::memory_order_acquire) && !rt::gpuStageSkips(9) && drawPlain(arg(c, 0), (uint32_t)arg(c, 1), (uint32_t)arg(c, 2), (uint32_t)arg(c, 3), (uint32_t)arg(c, 4))) return;
 	next(c, addr);
 }
+
+// ---- the sea's waves ----
+// Every frame the game computes them on the GPU: a spectrum, then 20 dispatches over 512x512 (kWaveRows, 9 times
+// kWavePass, kWaveColumns, 9 times kWavePass), then heights and slopes. The 20 become 2 (dxbcfix::waveTransform): the
+// first where the game's first is, into a texture of ours, the second where its last is, into its target; the other
+// calls are left out.
+constexpr uint64_t kWaveRows = 0x06c95ea322e1d6b8ull, kWaveColumns = 0x097e3204b8e36020ull, kWavePass = 0xf27911cbc76d568cull;
+struct
+{
+	std::map<uint64_t, int> shaders;                        // ID3D11ComputeShader -> 1 rows, 2 columns, 3 pass
+	std::atomic<bool> known{false};
+	uint64_t cs[2] = {}, texture = 0, srv = 0, uav = 0;
+	int step = 0;                                           // of the 20
+	bool off = false;
+} waves;
+
+void createCompute(CPU* c, uint64_t addr)
+{
+	uint64_t code = arg(c, 1), n = arg(c, 2), out = arg(c, 4);
+	next(c, addr);
+	if ((int32_t)c->r[RAX] < 0 || !out || !code) return;
+	uint64_t h = dxbcfix::hash(guest::host(code), n), o = guest::load<uint64_t>(out);
+	std::lock_guard<std::mutex> l(mu);
+	int kind = h == kWaveRows ? 1 : h == kWaveColumns ? 2 : h == kWavePass ? 3 : 0;
+	if (kind) { waves.shaders[o] = kind; waves.known = true; }
+	else waves.shaders.erase(o);
+}
+bool makeWaves(uint64_t ctx)
+{
+	uint64_t dev = 0;
+	call(ctx, 3, &dev);
+	bool ok = true;
+	for (int i = 0; i < 2 && ok; i++)
+	{
+		std::string b = dxbcfix::waveTransform(i == 1);
+		ok = call<int32_t>(dev, 18, b.data(), b.size(), (uint64_t)0, &waves.cs[i]) >= 0;
+	}
+	const uint32_t desc[11] = {512, 512, 1, 1, 16, 1, 0, 0, 0x88, 0, 0};   // R32G32_FLOAT, a shader resource and a UAV
+	ok = ok && call<int32_t>(dev, 5, desc, (uint64_t)0, &waves.texture) >= 0 && call<int32_t>(dev, 7, waves.texture, (uint64_t)0, &waves.srv) >= 0
+		&& call<int32_t>(dev, 8, waves.texture, (uint64_t)0, &waves.uav) >= 0;
+	release(dev);
+	rt::log(ok ? "waves: 2 dispatches instead of 20" : "waves: the game's way (nothing could be made)");
+	return ok;
+}
+// Dispatch(this, x, y, z)
+void dispatch(CPU* c, uint64_t addr)
+{
+	if (!waves.known.load(std::memory_order_acquire) || waves.off) return next(c, addr);
+	uint64_t ctx = arg(c, 0), cs = 0;
+	call(ctx, 107, &cs, (uint64_t)0, (uint64_t)0);
+	release(cs);
+	std::unique_lock<std::mutex> l(mu);
+	auto it = waves.shaders.find(cs);
+	if (it == waves.shaders.end()) { l.unlock(); return next(c, addr); }
+	const int kind = it->second, step = waves.step;
+	const bool whole = (uint32_t)arg(c, 1) == 32 && (uint32_t)arg(c, 2) == 32 && (uint32_t)arg(c, 3) == 1;
+	if (!whole || kind != (step == 0 ? 1 : step == 10 ? 2 : 3) || (!waves.srv && !makeWaves(ctx)))
+	{
+		waves.off = true;
+		if (waves.srv) rt::log("waves: an unexpected order (step %d, shader %d): the game's way from now on", step, kind);
+		l.unlock();
+		return next(c, addr);
+	}
+	waves.step = step == 19 ? 0 : step + 1;
+	const uint32_t keep = ~0u;
+	uint64_t none = 0;
+	if (step == 0)
+	{
+		uint64_t target = 0;
+		call(ctx, 106, 4u, 1u, &target);
+		call(ctx, 68, 4u, 1u, &waves.uav, &keep);
+		call(ctx, 69, waves.cs[0], none, 0u);
+		call(ctx, 41, 1u, 256u, 1u);
+		call(ctx, 69, cs, none, 0u);
+		call(ctx, 68, 4u, 1u, &target, &keep);
+		release(target);
+	}
+	else if (step == 19)
+	{
+		uint64_t source = 0;
+		call(ctx, 105, 0u, 1u, &source);
+		call(ctx, 67, 0u, 1u, &waves.srv);
+		call(ctx, 69, waves.cs[1], none, 0u);
+		call(ctx, 41, 1u, 256u, 1u);
+		call(ctx, 69, cs, none, 0u);
+		call(ctx, 67, 0u, 1u, &source);
+		release(source);
+	}
+}
 }
 
 hostcall::Handler deviceMethod(const char* n)
 {
 	if (!rt::config.lightGround) return nullptr;
 	if (!strcmp(n, "CreatePixelShader")) return createPixel;
+	if (!strcmp(n, "CreateComputeShader")) return createCompute;
 	if (!rt::config.noTessellation) return nullptr;
 	return !strcmp(n, "CreateHullShader") ? createHull : !strcmp(n, "CreateDomainShader") ? createDomain : nullptr;
 }
 hostcall::Handler contextMethod(const char* n)
 {
-	return rt::config.lightGround && rt::config.noTessellation && !strcmp(n, "DrawInstanced") ? drawInstanced : nullptr;
+	if (!rt::config.lightGround) return nullptr;
+	if (!strcmp(n, "Dispatch")) return dispatch;
+	return rt::config.noTessellation && !strcmp(n, "DrawInstanced") ? drawInstanced : nullptr;
 }
 void chain(uint64_t addr, hostcall::Handler h)
 {

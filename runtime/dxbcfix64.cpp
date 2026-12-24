@@ -1,6 +1,7 @@
 #include "dxbcfix64.h"
 
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace dxbcfix
@@ -103,7 +104,8 @@ enum Op : uint32_t
 {
 	ADD = 0, AND = 1, DIV = 14, DP4 = 17, ELSE = 18, ENDIF = 21, FRC = 26, FTOI = 27, IF = 31, IEQ = 32, ILT = 34, LD = 45, LT = 49, MAD = 50, CUSTOMDATA = 53, MOV = 54, MOVC = 55, MUL = 56,
 	RESINFO = 61, RET = 62, ROUND_Z = 67, SAMPLE_C_LZ = 71, SAMPLE_D = 73, DCL_RESOURCE = 88, DCL_CB = 89, DCL_SAMPLER = 90, DCL_INPUT = 95, DCL_INPUT_PS = 98, DCL_OUTPUT = 101, DCL_OUTPUT_SIV = 103, DCL_TEMPS = 104,
-	DCL_GLOBAL_FLAGS = 106, EQ = 24, DCL_CP_COUNT = 147, DCL_TESS_DOMAIN = 149,
+	DCL_GLOBAL_FLAGS = 106, EQ = 24, DCL_CP_COUNT = 147, DCL_TESS_DOMAIN = 149, IADD = 30, IMAD = 35, ISHL = 41, SINCOS = 77, USHR = 85, UTOF = 86, BFREV = 141,
+	DCL_THREAD_GROUP = 155, DCL_UAV_TYPED = 156, DCL_TGSM_STRUCTURED = 160, STORE_UAV_TYPED = 164, LD_STRUCTURED = 167, STORE_STRUCTURED = 168, SYNC = 190,
 };
 enum : uint32_t { T_TEMP = 0, T_INPUT = 1, T_IMM = 4, T_RESOURCE = 7, T_CONTROL_POINT = 25, T_PATCH_CONSTANT = 27, T_DOMAIN = 28 };
 
@@ -540,5 +542,128 @@ void terrainGrid(const float corners[8], std::vector<float>& v, std::vector<uint
 		static const uint8_t ring[8] = {0, 1, 2, 5, 8, 7, 6, 3};
 		for (int i = 0; i < 8; i++) for (int k : {4, (int)ring[(i + 1) & 7], (int)ring[i]}) ix.push_back((uint16_t)(9 * p + k));
 	}
+}
+
+std::string waveTransform(bool columns)
+{
+	std::vector<Ins> code;
+	auto put = [&](Ins i) { code.push_back(std::move(i)); };
+	auto op = [&](uint32_t o, Reg d, uint32_t mask, auto... rest) { put(ins(o, [&](Tokens& t) { dst(t, d, mask); (rest(t), ...); })); };
+	auto r = [](Reg x, const char* sw, bool neg = false) { return [=](Tokens& t) { src(t, x, sw, neg); }; };
+	auto i4 = [](uint32_t a) { return [=](Tokens& t) { imm(t, a, a, a, a); }; };
+	auto f4 = [](float a, float b, float c, float d) { return [=](Tokens& t) { immf(t, a, b, c, d); }; };
+	auto shared = [](Tokens& t, bool write) { t.push_back(write ? 0x0011f032u : 0x0011fe46u); t.push_back(0); };
+
+	const Reg ids = temp(0), tmp = temp(1), w1 = temp(2), w2 = temp(3), w4 = temp(4), at = temp(5), mul = temp(6);   // v0..v7: 8..15
+	auto v = [](int i) { return temp(8 + i); };
+	put({DCL_GLOBAL_FLAGS, {DCL_GLOBAL_FLAGS | 1u << 24 | 1u << 11}});
+	put({DCL_RESOURCE, {0x04001858u, 0x00107000u, 0, 0x5555}});
+	put({DCL_UAV_TYPED, {0x0400189cu, 0x0011e000u, 4, 0x5555}});
+	put({DCL_INPUT, {0x0200005fu, 0x00021022u}});      // vThreadGroupID.y
+	put({DCL_INPUT, {0x0200005fu, 0x00022032u}});      // vThreadIDInGroup.xy
+	put({DCL_TEMPS, {DCL_TEMPS | 2u << 24, 16}});
+	put({DCL_TGSM_STRUCTURED, {0x050000a0u, 0x0011f000u, 0, 8, 1024}});
+	put({DCL_THREAD_GROUP, {0x0400009bu, 64, 2, 1}});
+	auto sync = [&] { put({SYNC, {0x010018beu}}); };
+
+	// ids: x the butterfly, y the row on the screen, z the row's place in shared memory
+	op(MOV, ids, 1, [](Tokens& t) { t.push_back(0x0002200au); });
+	op(IMAD, ids, 2, [](Tokens& t) { t.push_back(0x0002101au); }, i4(2), [](Tokens& t) { t.push_back(0x0002201au); });
+	op(ISHL, ids, 4, [](Tokens& t) { t.push_back(0x0002201au); }, i4(9));
+
+	for (int round = 0; round < 3; round++)
+	{
+		const uint32_t stride = 1u << (3 * round);
+		// at.x: the first of the 8 elements; at.y: its place r among the round's stride
+		if (round == 0) { op(ISHL, at, 1, r(ids, "xxxx"), i4(3)); }
+		else if (round == 1)
+		{
+			op(AND, at, 2, r(ids, "xxxx"), i4(7));
+			op(USHR, at, 1, r(ids, "xxxx"), i4(3));
+			op(IMAD, at, 1, r(at, "xxxx"), i4(64), r(at, "yyyy"));
+		}
+		else op(MOV, at, 3, r(ids, "xxxx"));
+		if (round) op(IADD, at, 4, r(at, "xxxx"), r(ids, "zzzz"));   // in shared memory
+		for (uint32_t j = 0; j < 8; j++)
+		{
+			if (round == 0)
+			{
+				op(IADD, tmp, 1, r(at, "xxxx"), i4(j));
+				op(BFREV, tmp, 1, r(tmp, "xxxx"));
+				op(USHR, tmp, 1, r(tmp, "xxxx"), i4(23));
+				if (columns) { op(MOV, tmp, 2, r(tmp, "xxxx")); op(MOV, tmp, 1, r(ids, "yyyy")); }
+				else op(MOV, tmp, 2, r(ids, "yyyy"));
+				op(MOV, tmp, 12, i4(0));
+				op(LD, v(j), 3, r(tmp, "xyzw"), [](Tokens& t) { t.push_back(0x00107e46u); t.push_back(0); });
+			}
+			else
+			{
+				op(IADD, tmp, 1, r(at, "zzzz"), i4(j * stride));
+				op(LD_STRUCTURED, v(j), 3, r(tmp, "xxxx"), i4(0), [&](Tokens& t) { shared(t, false); });
+			}
+		}
+		if (round)
+		{
+			// exp(-i pi r / (4 stride)): the last level's twiddle; its square and fourth power are the others'
+			op(UTOF, tmp, 1, r(at, "yyyy"));
+			op(MUL, tmp, 1, r(tmp, "xxxx"), f4(-3.14159265358979f / (4 * stride), 0, 0, 0));
+			put(ins(SINCOS, [&](Tokens& t) { dst(t, w4, 2); dst(t, w4, 1); src(t, tmp, "xxxx"); }));
+			for (auto [a, b] : {std::pair{w4, w2}, std::pair{w2, w1}})
+			{
+				op(MUL, tmp, 3, r(a, "xxxx"), r(a, "xyxx"));
+				op(MAD, b, 1, r(a, "yyyy", true), r(a, "yyyy"), r(tmp, "xxxx"));
+				op(ADD, b, 2, r(tmp, "yyyy"), r(tmp, "yyyy"));
+			}
+		}
+		for (int level = 0; level < 3; level++)
+		{
+			const Reg w = level == 0 ? w1 : level == 1 ? w2 : w4;
+			for (int j = 0; j < 8; j++)
+			{
+				if (j >> level & 1) continue;
+				Reg a = v(j), b = v(j + (1 << level));
+				// b times the level's twiddle, then times exp(-i pi k / 2^level)
+				Reg x = b;
+				if (round)
+				{
+					op(MUL, mul, 3, r(b, "yyyy"), r(w, "yxyy"));
+					op(MAD, mul, 1, r(b, "xxxx"), r(w, "xxxx"), r(mul, "xxxx", true));
+					op(MAD, mul, 2, r(b, "xxxx"), r(w, "yyyy"), r(mul, "yyyy"));
+					x = mul;
+				}
+				int eighth = (j & ((1 << level) - 1)) * (4 >> level);   // of half a turn / 4
+				if (eighth == 2) { op(MOV, tmp, 1, r(x, "yyyy")); op(MOV, tmp, 2, r(x, "xxxx", true)); x = tmp; }              // -i
+				else if (eighth == 1 || eighth == 3)
+				{
+					const float h = .707106781f, re = eighth == 1 ? h : -h, im = -h;
+					op(MUL, tmp, 12, r(x, "yyyy"), f4(0, 0, -im, re));
+					op(MAD, tmp, 3, r(x, "xxxx"), f4(re, im, 0, 0), r(tmp, "zwzz"));
+					x = tmp;
+				}
+				if (x.index == b.index) { op(MOV, tmp, 3, r(b, "xyxx")); x = tmp; }
+				op(ADD, b, 3, r(a, "xyxx"), r(x, "xyxx", true));
+				op(ADD, a, 3, r(a, "xyxx"), r(x, "xyxx"));
+			}
+		}
+		for (uint32_t j = 0; j < 8; j++)
+		{
+			if (round < 2)
+			{
+				op(IADD, tmp, 1, r(at, round ? "zzzz" : "xxxx"), i4(j * stride));
+				if (!round) op(IADD, tmp, 1, r(tmp, "xxxx"), r(ids, "zzzz"));
+				put(ins(STORE_STRUCTURED, [&](Tokens& t) { shared(t, true); src(t, tmp, "xxxx"); imm(t, 0, 0, 0, 0); src(t, v(j), "xyxx"); }));
+			}
+			else
+			{
+				op(IADD, tmp, 1, r(at, "xxxx"), i4(j * stride));
+				op(MOV, tmp, 14, r(ids, "yyyy"));
+				put(ins(STORE_UAV_TYPED, [&](Tokens& t) { t.push_back(0x0011e0f2u); t.push_back(4); src(t, tmp, "xyyy"); src(t, v(j), "xyxx"); }));
+			}
+		}
+		if (round < 2) sync();
+	}
+	put(simple(RET));
+	const std::string none("\0\0\0\0\x08\0\0\0", 8);
+	return join({{tag("ISGN"), none}, {tag("OSGN"), none}, {tag("SHEX"), assemble(5u << 16 | 0x50, code)}});
 }
 }
