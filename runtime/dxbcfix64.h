@@ -27,6 +27,11 @@ bool terrainVertexShader(const std::string& ds, bool holes, std::string& out);
 // are 64 butterflies of 8 points a row, three rounds through shared memory. In: t0; out: u4 (x: real, y: imaginary part).
 // columns: the second half, which also turns the picture (the game's second copy does).
 std::string waveTransform(bool columns);
+// Full-screen pixel shaders that follow each other, each reading its own pixel of the one before (t0), as one shader.
+// The first may read t0 as it likes. Shader i's constants (slot 3) are b<i>, its vertex shader's (slot 3: the scale and
+// offset of the texture coordinates) b<4+i>, its textures and samplers 0 and 1 are 2i and 2i+1. At most 4.
+// Empty: one of them does something else.
+std::string fusePasses(const std::vector<std::string>& shaders, uint32_t width, uint32_t height);
 // The mesh for it: the 4 patch corners the game's vertex buffer holds (x, y each) -> vertices (corner, place in the
 // patch) and indices: 8 triangles a patch around its centre, as the tessellator makes them.
 void terrainGrid(const float corners[8], std::vector<float>& vertices, std::vector<uint16_t>& indices);

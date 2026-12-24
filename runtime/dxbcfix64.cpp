@@ -103,7 +103,7 @@ std::string join(const std::vector<Chunk>& chunks)
 enum Op : uint32_t
 {
 	ADD = 0, AND = 1, DIV = 14, DP4 = 17, ELSE = 18, ENDIF = 21, FRC = 26, FTOI = 27, IF = 31, IEQ = 32, ILT = 34, LD = 45, LT = 49, MAD = 50, CUSTOMDATA = 53, MOV = 54, MOVC = 55, MUL = 56,
-	RESINFO = 61, RET = 62, ROUND_Z = 67, SAMPLE_C_LZ = 71, SAMPLE_D = 73, DCL_RESOURCE = 88, DCL_CB = 89, DCL_SAMPLER = 90, DCL_INPUT = 95, DCL_INPUT_PS = 98, DCL_OUTPUT = 101, DCL_OUTPUT_SIV = 103, DCL_TEMPS = 104,
+	RESINFO = 61, RET = 62, ROUND_Z = 67, SAMPLE = 69, SAMPLE_C_LZ = 71, SAMPLE_L = 72, MAX = 52, SAMPLE_D = 73, DCL_RESOURCE = 88, DCL_CB = 89, DCL_SAMPLER = 90, DCL_INPUT = 95, DCL_INPUT_PS = 98, DCL_OUTPUT = 101, DCL_OUTPUT_SIV = 103, DCL_TEMPS = 104,
 	DCL_GLOBAL_FLAGS = 106, EQ = 24, DCL_CP_COUNT = 147, DCL_TESS_DOMAIN = 149, IADD = 30, IMAD = 35, ISHL = 41, SINCOS = 77, USHR = 85, UTOF = 86, BFREV = 141,
 	DCL_THREAD_GROUP = 155, DCL_UAV_TYPED = 156, DCL_TGSM_STRUCTURED = 160, STORE_UAV_TYPED = 164, LD_STRUCTURED = 167, STORE_STRUCTURED = 168, SYNC = 190,
 };
@@ -665,5 +665,113 @@ std::string waveTransform(bool columns)
 	put(simple(RET));
 	const std::string none("\0\0\0\0\x08\0\0\0", 8);
 	return join({{tag("ISGN"), none}, {tag("OSGN"), none}, {tag("SHEX"), assemble(5u << 16 | 0x50, code)}});
+}
+
+std::string fusePasses(const std::vector<std::string>& shaders, uint32_t width, uint32_t height)
+{
+	if (shaders.empty() || shaders.size() > 4) return {};
+	std::vector<Ins> decl, body;
+	uint32_t temps = 0, version = 0;
+	std::string osgn;
+	// what the shaders pass on: temp 0; the place on the screen, -1..1: temp 1.xy; an input made of it: temp 2
+	const Reg picture = temp(0), place = temp(1), coords = temp(2);
+	const uint32_t kFirst = 3;
+	enum : uint32_t { T_OUTPUT = 2, T_SAMPLER = 6, T_CB = 8 };
+	for (uint32_t k = 0; k < shaders.size(); k++)
+	{
+		std::vector<Chunk> chunks;
+		std::vector<Ins> code;
+		if (!split(shaders[k], chunks)) return {};
+		for (Chunk& c : chunks)
+		{
+			if (c.tag == tag("SHEX") && !parse(c.data, version, code)) return {};
+			if (c.tag == tag("OSGN")) osgn = c.data;
+		}
+		if (code.empty() || version >> 16 != 0) return {};
+		bool usesCoords = false;
+		std::vector<Ins> part;
+		std::vector<Operand> o;
+		for (size_t n = 0; n < code.size(); n++)
+		{
+			Ins& i = code[n];
+			switch (i.op)
+			{
+			case DCL_GLOBAL_FLAGS: continue;
+			case DCL_TEMPS: temps = i.t[1] > temps ? i.t[1] : temps; continue;
+			case DCL_CB: if (i.t.size() != 4 || i.t[2] != 3) return {}; i.t[2] = k; decl.push_back(i); continue;
+			case DCL_RESOURCE: if (i.t[2] > 1) return {}; if (k && i.t[2] == 0) continue; i.t[2] += 2 * k; decl.push_back(i); continue;
+			case DCL_SAMPLER: if (i.t[2] > 1) return {}; i.t[2] += 2 * k; decl.push_back(i); continue;
+			case DCL_OUTPUT: if (i.t[2] != 0) return {}; continue;
+			case DCL_INPUT_PS: if (i.t[2] != 1) return {}; usesCoords = true; continue;
+			case DCL_INPUT_PS + 2: if (i.t[2] != 0) return {}; continue;                  // SV_Position
+			case CUSTOMDATA: return {};
+			case RET: if (n + 1 != code.size()) return {}; continue;
+			}
+			if (i.op >= 88 && i.op <= 106) return {};   // another declaration
+			if (!operands(i, o)) return {};
+			// the picture of the shader before: at hand
+			size_t from = 0;
+			bool own = false;
+			for (const Operand& x : o) if (x.type == T_RESOURCE && x.index[0] == 0 && k) own = true;
+			Tokens t;
+			if (own)
+			{
+				if ((i.op != SAMPLE && i.op != SAMPLE_L) || o.size() < 4 || o[2].type != T_RESOURCE) return {};
+				t.push_back(MOV);
+				o = {o[0], o[2]};
+			}
+			else
+			{
+				from = firstOperand(i.t);
+				t.assign(i.t.begin(), i.t.begin() + from);
+			}
+			for (Operand& x : o)
+			{
+				if (!x.plain) return {};
+				Tokens w(i.t.begin() + x.at, i.t.begin() + x.at + x.len);
+				size_t reg = x.len - x.dim;   // the first index
+				if (x.type == T_TEMP) w[reg] += kFirst;
+				else if (x.type == T_OUTPUT) { w[0] = (w[0] & ~(0xffu << 12)) | T_TEMP << 12; w[reg] = picture.index; }
+				else if (x.type == T_INPUT && x.index[0] == 1) { w[0] = (w[0] & ~(0xffu << 12)) | T_TEMP << 12; w[reg] = coords.index; }
+				else if (x.type == T_RESOURCE && own) { w[0] = (w[0] & ~(0xffu << 12)) | T_TEMP << 12; w[reg] = picture.index; }
+				else if (x.type == T_RESOURCE || x.type == T_SAMPLER) w[reg] += 2 * k;
+				else if (x.type == T_CB) { if (w[reg] != 3) return {}; w[reg] = k; }
+				t.insert(t.end(), w.begin(), w.end());
+			}
+			if (t.size() > 127) return {};
+			t[0] = (t[0] & ~(0x7fu << 24)) | (uint32_t)t.size() << 24;
+			part.push_back({t[0] & 0x7ff, t});
+			// the first picture could be one of a format without a sign: nothing below 0
+			if (!k && i.op == LD) part.push_back(ins(MAX, [&](Tokens& u) { Reg r = temp(o[0].index[0] + kFirst); dst(u, r, maskOf(o[0])); src(u, r, "xyzw"); immf(u, 0, 0, 0, 0); }));
+		}
+		if (usesCoords)
+		{
+			decl.push_back({DCL_CB, {0x04000059u, 0x00208e46u, 4 + k, 2}});
+			auto cb = [&](Tokens& u, uint32_t row, uint32_t sw) { u.push_back(2 | 1 << 2 | sw << 4 | T_CB << 12 | 2 << 20); u.push_back(4 + k); u.push_back(row); };
+			for (uint32_t row = 0; row < 2; row++)
+				body.push_back(ins(MAD, [&](Tokens& u) { dst(u, coords, row ? 12 : 3); src(u, place, row ? "xxxy" : "xyxx"); cb(u, row, row ? 0x40 : 0x04); cb(u, row, row ? 0xe0 : 0x0e); }));
+		}
+		for (Ins& i : part) body.push_back(std::move(i));
+		if (k + 1 < shaders.size())
+		{
+			// what a target without a sign and alpha would keep
+			body.push_back(ins(MAX, [&](Tokens& u) { dst(u, picture, 7); src(u, picture, "xyzz"); immf(u, 0, 0, 0, 0); }));
+			body.push_back(ins(MOV, [&](Tokens& u) { dst(u, picture, 8); immf(u, 1, 1, 1, 1); }));
+		}
+	}
+	std::vector<Ins> all;
+	all.push_back({DCL_GLOBAL_FLAGS, {DCL_GLOBAL_FLAGS | 1u << 24 | 1u << 11}});
+	for (auto& i : decl) all.push_back(i);
+	all.push_back({100, {0x04002064u, 0x00101032u, 0, 1}});   // SV_Position, linear, noperspective
+	all.push_back({DCL_OUTPUT, {0x03000065u, 0x001020f2u, 0}});
+	all.push_back({DCL_TEMPS, {DCL_TEMPS | 2u << 24, temps + kFirst}});
+	all.push_back(ins(MAD, [&](Tokens& t) { dst(t, place, 3); src(t, {T_INPUT, 0}, "xyxx"); immf(t, 2.f / width, -2.f / height, 0, 0); immf(t, -1, 1, 0, 0); }));
+	for (auto& i : body) all.push_back(i);
+	all.push_back(ins(MOV, [&](Tokens& t) { dst(t, {T_OUTPUT, 0}, 15); src(t, picture, "xyzw"); }));
+	all.push_back(simple(RET));
+	std::string isgn;
+	for (uint32_t v : {1u, 8u, 32u, 0u, 1u, 3u, 0u, 0x030fu}) isgn.append((const char*)&v, 4);
+	isgn.append("SV_Position\0", 12);
+	return join({{tag("ISGN"), isgn}, {tag("OSGN"), osgn}, {tag("SHEX"), assemble(0x50, all)}});
 }
 }

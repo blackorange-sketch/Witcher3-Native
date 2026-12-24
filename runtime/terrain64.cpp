@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "dxbcfix64.h"
+#include "passes64.h"
 #include "rt64.h"
 
 namespace rt { bool gpuStageSkips(int id); }   // gpustage64.cpp
@@ -29,7 +30,7 @@ template <class R = void, class... A> R call(uint64_t obj, int method, A... a)
 }
 void release(uint64_t o) { if (o) call<uint32_t>(o, 2); }
 
-struct { uint64_t addr; hostcall::Handler h; } nexts[16];
+struct { uint64_t addr; hostcall::Handler h; } nexts[32];
 std::atomic<int> nNexts{0};
 void next(CPU* c, uint64_t addr)
 {
@@ -77,13 +78,28 @@ void createPixel(CPU* c, uint64_t addr)
 		c->r[RDX] = (uint64_t)(uintptr_t)fixed.data();
 		c->r[R8] = fixed.size();
 		next(c, addr);
-		if ((int32_t)c->r[RAX] >= 0) { rt::log("%s (a pixel shader of %u bytes)", what, (unsigned)n); return; }
+		if ((int32_t)c->r[RAX] >= 0) { if (uint64_t o = arg(c, 4)) passes::pixelShader(guest::load<uint64_t>(o), fixed.data(), fixed.size()); rt::log("%s (a pixel shader of %u bytes)", what, (unsigned)n); return; }
 		rt::log("a changed pixel shader was refused (%08x)", (unsigned)c->r[RAX]);
 		c->r[RDX] = code;
 		c->r[R8] = n;
 	}
+	uint64_t out = arg(c, 4);
 	next(c, addr);
+	if ((int32_t)c->r[RAX] >= 0 && out && code) passes::pixelShader(guest::load<uint64_t>(out), guest::host(code), n);
 }
+void createVertex(CPU* c, uint64_t addr)
+{
+	uint64_t code = arg(c, 1), n = arg(c, 2), out = arg(c, 4);
+	next(c, addr);
+	if ((int32_t)c->r[RAX] >= 0 && out && code) passes::vertexShader(guest::load<uint64_t>(out), guest::host(code), n);
+}
+// the end of the picture (passes64.cpp): what it has to know of
+void draw(CPU* c, uint64_t addr) { if (!passes::draw(arg(c, 0), (uint32_t)arg(c, 1), (uint32_t)arg(c, 2))) next(c, addr); }
+void otherDraw(CPU* c, uint64_t addr) { passes::otherDraw(arg(c, 0)); next(c, addr); }
+void otherUse(CPU* c, uint64_t addr) { passes::otherUse(arg(c, 0)); next(c, addr); }
+void copyResource(CPU* c, uint64_t addr) { passes::copy(arg(c, 0), arg(c, 1), arg(c, 2)); next(c, addr); }
+void copyRegion(CPU* c, uint64_t addr) { passes::copy(arg(c, 0), arg(c, 1), arg(c, 6)); next(c, addr); }
+void clearTarget(CPU* c, uint64_t addr) { passes::clear(arg(c, 0), arg(c, 1)); next(c, addr); }
 void createHull(CPU* c, uint64_t addr)
 {
 	uint64_t code = arg(c, 1), n = arg(c, 2), out = arg(c, 4);
@@ -229,6 +245,7 @@ bool drawPlain(uint64_t ctx, uint32_t vertices, uint32_t instances, uint32_t fir
 // DrawInstanced(this, vertices, instances, first vertex, first instance)
 void drawInstanced(CPU* c, uint64_t addr)
 {
+	passes::otherDraw(arg(c, 0));
 	if (ready.load(std::memory_order_acquire) && !rt::gpuStageSkips(9) && drawPlain(arg(c, 0), (uint32_t)arg(c, 1), (uint32_t)arg(c, 2), (uint32_t)arg(c, 3), (uint32_t)arg(c, 4))) return;
 	next(c, addr);
 }
@@ -279,6 +296,7 @@ bool makeWaves(uint64_t ctx)
 // Dispatch(this, x, y, z)
 void dispatch(CPU* c, uint64_t addr)
 {
+	passes::dispatch(arg(c, 0));
 	if (!waves.known.load(std::memory_order_acquire) || waves.off) return next(c, addr);
 	uint64_t ctx = arg(c, 0), cs = 0;
 	call(ctx, 107, &cs, (uint64_t)0, (uint64_t)0);
@@ -327,6 +345,7 @@ hostcall::Handler deviceMethod(const char* n)
 {
 	if (!rt::config.lightGround) return nullptr;
 	if (!strcmp(n, "CreatePixelShader")) return createPixel;
+	if (!strcmp(n, "CreateVertexShader")) return createVertex;
 	if (!strcmp(n, "CreateComputeShader")) return createCompute;
 	if (!rt::config.noTessellation) return nullptr;
 	return !strcmp(n, "CreateHullShader") ? createHull : !strcmp(n, "CreateDomainShader") ? createDomain : nullptr;
@@ -335,12 +354,18 @@ hostcall::Handler contextMethod(const char* n)
 {
 	if (!rt::config.lightGround) return nullptr;
 	if (!strcmp(n, "Dispatch")) return dispatch;
-	return rt::config.noTessellation && !strcmp(n, "DrawInstanced") ? drawInstanced : nullptr;
+	if (!strcmp(n, "Draw")) return draw;
+	if (!strcmp(n, "DrawInstanced")) return rt::config.noTessellation ? drawInstanced : otherDraw;
+	for (const char* o : {"DrawIndexed", "DrawIndexedInstanced", "DrawAuto", "DrawIndexedInstancedIndirect", "DrawInstancedIndirect"}) if (!strcmp(n, o)) return otherDraw;
+	for (const char* o : {"DispatchIndirect", "ResolveSubresource", "GenerateMips", "ExecuteCommandList", "ClearState"}) if (!strcmp(n, o)) return otherUse;
+	if (!strcmp(n, "CopyResource")) return copyResource;
+	if (!strcmp(n, "CopySubresourceRegion")) return copyRegion;
+	return !strcmp(n, "ClearRenderTargetView") ? clearTarget : nullptr;
 }
 void chain(uint64_t addr, hostcall::Handler h)
 {
 	int n = nNexts.load();
 	for (int i = 0; i < n; i++) if (nexts[i].addr == addr) return;
-	if (n < 16) { nexts[n] = {addr, h}; nNexts.store(n + 1, std::memory_order_release); }
+	if (n < 32) { nexts[n] = {addr, h}; nNexts.store(n + 1, std::memory_order_release); }
 }
 }
